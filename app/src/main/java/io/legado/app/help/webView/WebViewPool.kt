@@ -8,6 +8,8 @@ import android.view.ViewGroup
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewFeature
 import io.legado.app.help.config.AppConfig
 import io.legado.app.ui.rss.read.VisibleWebView
 import io.legado.app.utils.setDarkeningAllowed
@@ -86,6 +88,8 @@ object WebViewPool {
             removeJavascriptInterface(WebJsExtensions.nameSource)
             removeJavascriptInterface(WebJsExtensions.nameCache)
             clearFocus() //清除焦点
+            // The browser screen turns this on. The next user of this web view gets the default.
+            android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
             isNestedScrollingEnabled = false
             setOnLongClickListener(null)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -159,6 +163,11 @@ object WebViewPool {
             builtInZoomControls = true
             displayZoomControls = false
             textZoom = 100
+        }
+        // Do not send the package name of this app with every request. A real browser does
+        // not send it, and a site check uses it to find an app that is not a browser.
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
+            WebSettingsCompat.setRequestedWithHeaderOriginAllowList(webView.settings, emptySet())
         }
     }
 

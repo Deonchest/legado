@@ -54,6 +54,16 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import io.legado.app.help.IntentData
+import io.legado.app.help.book.isAudio
+import io.legado.app.help.book.isImage
+import io.legado.app.help.book.isLocal
+import io.legado.app.help.book.isVideo
+import io.legado.app.help.book.isWebFile
+import io.legado.app.model.smart.SmartBookImporter
+import io.legado.app.model.smart.WebSearchEngines
+import io.legado.app.ui.browser.WebViewActivity
+import io.legado.app.utils.getPrefString
 
 
 class ChangeChapterSourceDialog() : BaseDialogFragment(R.layout.dialog_chapter_change_source),
@@ -86,6 +96,41 @@ class ChangeChapterSourceDialog() : BaseDialogFragment(R.layout.dialog_chapter_c
         registerForActivityResult(StartActivityContract(BookSourceEditActivity::class.java)) {
             viewModel.startSearch()
         }
+
+    /** The browser of the web search comes back with a source for a web page. */
+    private val webSearchResult =
+        registerForActivityResult(StartActivityContract(WebViewActivity::class.java)) {
+            val key = it.data?.getStringExtra("smartResultKey")
+            val result = IntentData.get<SmartBookImporter.ImportResult>(key)
+                ?: return@registerForActivityResult
+            val owner = viewLifecycleOwnerLiveData.value ?: return@registerForActivityResult
+            owner.lifecycleScope.launch {
+                owner.lifecycle.withStateAtLeast(RESUMED) {
+                    // The same step as a tap on a source of the list: show its chapters.
+                    viewModel.loadToc(result.book)
+                }
+            }
+        }
+
+    /** The web import only reads text novels of web sites. */
+    private val canWebSearch: Boolean
+        get() = callBack?.oldBook?.let {
+            !it.isLocal && !it.isAudio && !it.isImage && !it.isVideo && !it.isWebFile
+        } == true
+
+    private fun startWebSearch() {
+        if (viewModel.isAutomationActive || batchCaching || tocLoading) return
+        val book = callBack?.oldBook ?: return
+        val key = "${book.name} ${book.author}".trim()
+        webSearchResult.launch {
+            putExtra("title", getString(R.string.web_search))
+            putExtra("url", WebSearchEngines.buildUrl(getPrefString(WebSearchEngines.PREF_KEY), key))
+            putExtra("smartSearch", true)
+            putExtra("smartReplaceUrl", book.bookUrl)
+            putExtra("smartReplaceName", book.name)
+            putExtra("smartReplaceAuthor", book.author)
+        }
+    }
     private val searchBookAdapter by lazy {
         ChangeChapterSourceAdapter(requireContext(), viewModel, this)
     }
@@ -188,6 +233,7 @@ class ChangeChapterSourceDialog() : BaseDialogFragment(R.layout.dialog_chapter_c
 
     private fun initMenu() {
         binding.toolBar.inflateMenu(R.menu.change_source)
+        binding.toolBar.menu.findItem(R.id.menu_web_search)?.isVisible = canWebSearch
         binding.toolBar.menu.applyTint(requireContext())
         binding.toolBar.setOnMenuItemClickListener(this)
         binding.toolBar.menu.findItem(R.id.menu_check_author)
@@ -519,6 +565,7 @@ class ChangeChapterSourceDialog() : BaseDialogFragment(R.layout.dialog_chapter_c
             }
 
             R.id.menu_start_stop -> viewModel.startOrStopSearch()
+            R.id.menu_web_search -> startWebSearch()
             R.id.menu_chapter_source_automation -> {
                 if (viewModel.isAutomationActive) {
                     viewModel.stopAutomation()

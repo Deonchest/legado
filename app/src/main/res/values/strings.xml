@@ -1868,4 +1868,19 @@
     <string name="content_search_scope_up">From here up</string>
     <string name="content_search_anchor_unavailable">The reading position could not be located after text processing. Return to the reader and try again, or choose Whole book.</string>
     <string name="content_search_result_unavailable">This result could not be located reliably in the displayed text. Check text replacement and title settings, then search again.</string>
+    <string name="web_search">Web search</string>
+    <string name="web_search_engine">Web search engine</string>
+    <string name="web_search_default">Search the web by default</string>
+    <string name="source_search">Search with book sources</string>
+    <string name="smart_add_to_shelf">Read in app (add to bookshelf)</string>
+    <string name="smart_add_working">Reading the page and finding the chapters…</string>
+    <string name="smart_add_no_page">Open a novel page first.</string>
+    <string name="smart_add_success">Added to the bookshelf. Chapters: %d</string>
+    <string name="smart_add_exists">This book is already on the bookshelf. Chapters: %d</string>
+    <string name="smart_add_moved">This book was on the bookshelf from another source. It now reads from this page. Your reading position is kept. Chapters: %d</string>
+    <string name="smart_change_source">Use this page as the source</string>
+    <string name="smart_change_name_differs">The book on this page is \"%1$s\". Your book is \"%2$s\". Change the source to this page?</string>
+    <string name="smart_add_failed">Could not add this page</string>
+    <string name="smart_add_read">Read now</string>
+    <string name="smart_add_stay">Keep browsing</string>
 </resources>

@@ -25,7 +25,12 @@ import io.legado.app.utils.toastOnUi
 import org.apache.commons.text.StringEscapeUtils
 import java.util.Date
 import io.legado.app.data.entities.BaseSource
+import io.legado.app.data.entities.BookSource
 import io.legado.app.help.webView.WebJsExtensions.Companion.JS_INJECTION2
+import io.legado.app.help.coroutine.Coroutine
+import io.legado.app.model.smart.SmartBookImporter
+import io.legado.app.model.smart.SmartSiteCheck
+import io.legado.app.model.smart.SmartSourceRules
 
 class WebViewModel(application: Application) : BaseViewModel(application) {
     var source: BaseSource? = null
@@ -35,6 +40,16 @@ class WebViewModel(application: Application) : BaseViewModel(application) {
     var localHtml: Boolean = false
     val headerMap: HashMap<String, String> = hashMapOf()
     var sourceVerificationEnable: Boolean = false
+
+    /** True when this browser shows the site check of an automatic source. */
+    val isSmartVerification: Boolean
+        get() = sourceVerificationEnable &&
+                intent?.getStringExtra("title") == SmartSiteCheck.TITLE &&
+                (source as? BookSource)?.let {
+                    // A script of the user or of an earlier build wants the page as its result.
+                    SmartBookImporter.isSmartSource(it) &&
+                            it.loginCheckJs == SmartSourceRules.LOGIN_CHECK
+                } == true
     var refetchAfterSuccess: Boolean = true
     var verificationResultKey: String? = null
     var sourceName: String = ""
@@ -69,6 +84,10 @@ class WebViewModel(application: Application) : BaseViewModel(application) {
                 } else {
                     "<head><script>$JS_INJECTION2</script></head>$it"
                 }
+            }
+            if (intent.getBooleanExtra("smartSearch", false)) {
+                // The web search uses the real user agent. The sources must use it too.
+                SmartBookImporter.upgradeSources()
             }
             source = SourceHelp.getSource(sourceOrigin, sourceType)
             val analyzeUrl = AnalyzeUrl(url, source = source, coroutineContext = coroutineContext)
@@ -118,6 +137,12 @@ class WebViewModel(application: Application) : BaseViewModel(application) {
         if (!sourceVerificationEnable) {
             return success.invoke()
         }
+        if (isSmartVerification) {
+            // The source loads its page again by itself. It only waits for the end of the
+            // check, so there is no second request here that can fail.
+            SourceVerificationHelp.setResult(verificationResultKey, SmartSiteCheck.DONE, baseUrl)
+            return success.invoke()
+        }
         if (refetchAfterSuccess) {
             execute {
                 val url = intent!!.getStringExtra("url")!!
@@ -147,6 +172,32 @@ class WebViewModel(application: Application) : BaseViewModel(application) {
                     success.invoke()
                 }
             }
+        }
+    }
+
+    /**
+     * Adds the book of the page that the browser shows to the bookshelf.
+     * @param html HTML of the page as the browser shows it
+     */
+    fun smartAddToShelf(
+        url: String,
+        html: String?,
+        pageLoads: List<String>,
+        replace: SmartBookImporter.ReplaceTarget?,
+        success: (SmartBookImporter.ImportResult) -> Unit,
+        error: (String) -> Unit,
+        onDone: () -> Unit
+    ): Coroutine<SmartBookImporter.ImportResult> {
+        return execute {
+            SmartBookImporter.importFromPage(
+                url, html, replace = replace, pageLoads = pageLoads
+            )
+        }.onSuccess {
+            success.invoke(it)
+        }.onError {
+            error.invoke(it.localizedMessage ?: it.toString())
+        }.onFinally {
+            onDone.invoke()
         }
     }
 

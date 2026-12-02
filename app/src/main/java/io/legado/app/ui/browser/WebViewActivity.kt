@@ -14,6 +14,8 @@ import android.webkit.CookieManager
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.addCallback
@@ -70,6 +72,14 @@ import java.util.concurrent.TimeUnit.SECONDS
 import androidx.core.graphics.createBitmap
 import io.legado.app.help.WebCacheManager
 import io.legado.app.help.webView.WebJsExtensions.Companion.nameCache
+import io.legado.app.ui.widget.dialog.WaitDialog
+import io.legado.app.utils.startActivityForBook
+import io.legado.app.utils.toastOnUi
+import org.apache.commons.text.StringEscapeUtils
+import android.content.Intent
+import io.legado.app.help.IntentData
+import io.legado.app.model.smart.SmartBookImporter
+import io.legado.app.model.smart.SmartLoadLog
 
 class WebViewActivity : VMBaseActivity<ActivityWebViewBinding, WebViewModel>() {
     companion object {
@@ -85,6 +95,13 @@ class WebViewActivity : VMBaseActivity<ActivityWebViewBinding, WebViewModel>() {
     private var customWebViewCallback: WebChromeClient.CustomViewCallback? = null
     private var webPic: String? = null
     private var isCloudflareChallenge = false
+    private var smartCheckDone = false
+
+    /** True when this browser has the menu item that adds the book of the page. */
+    private val canSmartAdd by lazy { intent.getStringExtra("verificationResultKey") == null }
+
+    /** What the page loaded after it opened. The import looks there for the full list. */
+    private val smartLoads = SmartLoadLog()
     private var isFullScreen = false
     private var isWebFullscreen = false
     private var orientationBeforeWebFullscreen: Int? = null
@@ -123,11 +140,27 @@ class WebViewActivity : VMBaseActivity<ActivityWebViewBinding, WebViewModel>() {
             currentWebView.clearHistory()
         }
         binding.titleBar.title = intent.getStringExtra("title") ?: getString(R.string.loading)
+        if (intent.getBooleanExtra("smartSearch", false)) {
+            binding.tvSmartAdd.visible()
+            if (smartReplace != null) {
+                binding.tvSmartAdd.setText(R.string.smart_change_source)
+            }
+            binding.tvSmartAdd.setOnClickListener { smartAddToShelf() }
+        }
         binding.titleBar.subtitle = intent.getStringExtra("sourceName")
         viewModel.initData(intent) {
             val url = viewModel.baseUrl
             val headerMap = viewModel.headerMap
-            val requestConfig = headerMap.toWebViewRequestConfig(AppConfig.userAgent)
+            // The web search shows sites as the real browser of this phone. A site check
+            // such as Cloudflare blocks a browser that says it is another one.
+            val defaultUserAgent = if (intent.getBooleanExtra("smartSearch", false)) {
+                kotlin.runCatching { WebSettings.getDefaultUserAgent(this) }.getOrNull()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: AppConfig.userAgent
+            } else {
+                AppConfig.userAgent
+            }
+            val requestConfig = headerMap.toWebViewRequestConfig(defaultUserAgent)
             initWebView(url, requestConfig.userAgent)
             val html = viewModel.html
             if (html.isNullOrEmpty()) {
@@ -202,12 +235,20 @@ class WebViewActivity : VMBaseActivity<ActivityWebViewBinding, WebViewModel>() {
             menu.findItem(R.id.menu_delete_source)?.isVisible = true
         }
         menu.findItem(R.id.menu_show_web_log)?.isChecked = sessionShowWebLog
+        // The verification browser of a book source has another job.
+        menu.findItem(R.id.menu_smart_add)?.let {
+            it.isVisible = intent.getStringExtra("verificationResultKey") == null
+            if (smartReplace != null) {
+                it.setTitle(R.string.smart_change_source)
+            }
+        }
         return super.onPrepareOptionsMenu(menu)
     }
 
     override fun onCompatOptionsItemSelected(item: MenuItem): Boolean {
         when (item.itemId) {
             R.id.menu_web_refresh -> refresh()
+            R.id.menu_smart_add -> smartAddToShelf()
             R.id.menu_open_in_browser -> openUrl(viewModel.baseUrl)
             R.id.menu_copy_url -> sendToClip(viewModel.baseUrl)
             R.id.menu_ok -> {
@@ -246,6 +287,105 @@ class WebViewActivity : VMBaseActivity<ActivityWebViewBinding, WebViewModel>() {
         return super.onCompatOptionsItemSelected(item)
     }
 
+    /**
+     * Reads the page on screen, finds the book in it and adds the book to the bookshelf.
+     */
+    /** Set when the change-source screen of a book opened this browser. */
+    private val smartReplace: SmartBookImporter.ReplaceTarget? by lazy {
+        val bookUrl = intent.getStringExtra("smartReplaceUrl") ?: return@lazy null
+        SmartBookImporter.ReplaceTarget(
+            bookUrl,
+            intent.getStringExtra("smartReplaceName").orEmpty(),
+            intent.getStringExtra("smartReplaceAuthor").orEmpty()
+        )
+    }
+
+    /** Gives the new source back to the change-source screen and closes the browser. */
+    private fun finishSmartReplace(result: SmartBookImporter.ImportResult) {
+        val key = IntentData.put(result)
+        setResult(RESULT_OK, Intent().putExtra("smartResultKey", key))
+        finish()
+    }
+
+    private fun onSmartReplaceReady(
+        target: SmartBookImporter.ReplaceTarget,
+        result: SmartBookImporter.ImportResult
+    ) {
+        val pageName = result.pageBookName
+        if (pageName.isBlank() || SmartBookImporter.isSameBookName(pageName, target.name)) {
+            finishSmartReplace(result)
+            return
+        }
+        // The page is about a book with another name. Ask before the book changes.
+        alert(
+            title = getString(R.string.smart_change_source),
+            message = getString(R.string.smart_change_name_differs, pageName, target.name)
+        ) {
+            okButton { finishSmartReplace(result) }
+            cancelButton()
+        }
+    }
+
+    private fun smartAddToShelf() {
+        val url = currentWebView.url
+        if (url.isNullOrBlank() || !url.startsWith("http", true)) {
+            toastOnUi(R.string.smart_add_no_page)
+            return
+        }
+        // The import needs the cookies that the site gave after the last page load, such as
+        // the pass of a site check.
+        CookieStore.setCookie(url, CookieManager.getInstance().getCookie(url))
+        val pageLoads = smartLoads.snapshot()
+        currentWebView.evaluateJavascript("document.documentElement.outerHTML") { raw ->
+            if (isFinishing || isDestroyed) return@evaluateJavascript
+            val html = kotlin.runCatching {
+                StringEscapeUtils.unescapeJson(raw).removeSurrounding("\"")
+            }.getOrNull()
+            val waitDialog = WaitDialog(this).setText(R.string.smart_add_working)
+            val job = viewModel.smartAddToShelf(
+                url = url,
+                html = html,
+                pageLoads = pageLoads,
+                replace = smartReplace,
+                success = { result ->
+                    val target = smartReplace
+                    if (isFinishing || isDestroyed) {
+                        // The browser is closed. Nothing to show.
+                    } else if (target != null && result.pendingReplace) {
+                        onSmartReplaceReady(target, result)
+                    } else {
+                        val message = getString(
+                            when {
+                                result.alreadyOnShelf -> R.string.smart_add_exists
+                                result.movedExisting -> R.string.smart_add_moved
+                                else -> R.string.smart_add_success
+                            },
+                            result.chapterCount
+                        )
+                        alert(title = result.book.name, message = message) {
+                            positiveButton(getString(R.string.smart_add_read)) {
+                                startActivityForBook(result.book)
+                            }
+                            negativeButton(getString(R.string.smart_add_stay))
+                        }
+                    }
+                },
+                error = { message ->
+                    if (!isFinishing && !isDestroyed) {
+                        alert(title = getString(R.string.smart_add_failed), message = message) {
+                            okButton()
+                        }
+                    }
+                },
+                onDone = {
+                    kotlin.runCatching { waitDialog.dismiss() }
+                }
+            )
+            waitDialog.setOnCancelListener { job.cancel() }
+            waitDialog.show()
+        }
+    }
+
     //实现starBrowser调起页面全屏
     private fun toggleFullScreen() {
         isFullScreen = !isFullScreen
@@ -269,6 +409,9 @@ class WebViewActivity : VMBaseActivity<ActivityWebViewBinding, WebViewModel>() {
             loadWithOverviewMode = true
             userAgentString = userAgent
         }
+        // The check box of a site check runs in a frame of another site and needs cookies.
+        // The web view pool sets this back when the web view goes back to the pool.
+        CookieManager.getInstance().setAcceptThirdPartyCookies(currentWebView, true)
         AppCookieManager.applyToWebView(url)
         currentWebView.setOnLongClickListener {
             val hitTestResult = currentWebView.hitTestResult
@@ -336,6 +479,37 @@ class WebViewActivity : VMBaseActivity<ActivityWebViewBinding, WebViewModel>() {
             }
         }
         finished.await(5, SECONDS)
+    }
+
+    /**
+     * Closes the browser of a site check when the page stays without a check for a short
+     * time. A site can send a page that goes to the check by script.
+     */
+    private fun closeAfterSmartCheck(tries: Int = 0) {
+        val webView = currentWebView
+        webView.postDelayed({
+            if (smartCheckDone || isFinishing || isDestroyed || webView !== currentWebView) {
+                return@postDelayed
+            }
+            if (webView.progress < 100 && tries < 10) {
+                // The page goes to another page. Look again when that one is there.
+                closeAfterSmartCheck(tries + 1)
+                return@postDelayed
+            }
+            webView.evaluateJavascript("!!window._cf_chl_opt") {
+                if (it == "true") {
+                    isCloudflareChallenge = true
+                } else if (!smartCheckDone && !isFinishing && !isDestroyed) {
+                    smartCheckDone = true
+                    webView.url?.let { pageUrl ->
+                        CookieStore.setCookie(pageUrl, CookieManager.getInstance().getCookie(pageUrl))
+                    }
+                    viewModel.saveVerificationResult(webView) {
+                        finish()
+                    }
+                }
+            }
+        }, 1000)
     }
 
     private fun close() {
@@ -511,6 +685,27 @@ class WebViewActivity : VMBaseActivity<ActivityWebViewBinding, WebViewModel>() {
             return true
         }
 
+        /**
+         * Android calls this for each thing that the page loads, on a background thread.
+         * Nothing changes for the load. The address is put in a log for the import.
+         */
+        override fun shouldInterceptRequest(
+            view: WebView?,
+            request: WebResourceRequest?
+        ): WebResourceResponse? {
+            if (request != null && canSmartAdd) {
+                kotlin.runCatching {
+                    if (request.isForMainFrame) {
+                        // A new page. The loads of the old page are not its loads.
+                        smartLoads.clear(request.url.toString())
+                    } else if (request.method.equals("GET", true)) {
+                        smartLoads.add(request.url.toString())
+                    }
+                }
+            }
+            return super.shouldInterceptRequest(view, request)
+        }
+
         override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
             hideCustomView()
             pendingWebOrientation = null
@@ -539,12 +734,25 @@ class WebViewActivity : VMBaseActivity<ActivityWebViewBinding, WebViewModel>() {
                 view.evaluateJavascript("!!window._cf_chl_opt") {
                     if (it == "true") {
                         isCloudflareChallenge = true
+                    } else if (viewModel.isSmartVerification) {
+                        // An automatic source opens this browser when its page was blocked.
+                        // When a page shows with no check, there is nothing more for the user
+                        // to do, so the browser closes. The source then loads its page again.
+                        if (!smartCheckDone && url?.startsWith("http", true) == true) {
+                            closeAfterSmartCheck()
+                        }
                     } else if (isCloudflareChallenge && viewModel.sourceVerificationEnable) {
                         viewModel.saveVerificationResult(currentWebView) {
                             finish()
                         }
                     }
                 }
+            }
+            if (view != null && view.title == null && !smartCheckDone &&
+                url?.startsWith("http", true) == true && viewModel.isSmartVerification
+            ) {
+                // A page with no title does not come to the test above.
+                closeAfterSmartCheck()
             }
         }
 
