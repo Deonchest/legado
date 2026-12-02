@@ -108,7 +108,10 @@ object SmartBookImporter {
             visited.add(cleanUrl(page.requestUrl))
             pages.add(page)
             val found = SmartPageAnalyzer.detectToc(page.doc, page.url)
-            if (found != null && isBetterToc(found, toc, currentGuess)) {
+            // A page behind a guess can be about another book. Its list only wins by the
+            // folder when the list in hand came the same way.
+            val folderIsEnough = !currentGuess && (!currentWeak || tocWeak)
+            if (found != null && isBetterToc(found, toc, folderIsEnough)) {
                 toc = found
                 tocPage = page
                 tocWeak = currentWeak
@@ -151,16 +154,6 @@ object SmartBookImporter {
         var list: TocResult = toc
             ?: throw SmartImportException("没有找到章节目录。请打开这本小说的目录页，再试一次。")
         val folder = SmartPageAnalyzer.chapterFolder(list.chapterUrls)
-        // A short list that starts at a high chapter number is the "latest chapters" block
-        // of a long book. It is not the book.
-        if (list.linkCount < SmartPageAnalyzer.GOOD_TOC_LINKS && list.nextPageKeyword == null) {
-            val firstNumber = list.chapterTitles
-                .mapNotNull { SmartPageAnalyzer.chapterNumber(it) }
-                .minOrNull()
-            if (firstNumber != null && firstNumber > 20 && firstNumber > list.linkCount * 2) {
-                throw SmartImportException("只找到了最新的几章，没有找到完整的目录。请打开这本小说的目录页，再试一次。")
-            }
-        }
         // No link text said that this page is the list of the book. Then the list must hold
         // the start page, or it can be the list of another book. A list on more pages can
         // have the start page on a later page, so the same folder is enough there.
@@ -210,6 +203,24 @@ object SmartBookImporter {
         }
         val tocFirstPage: Page = listPage
         val tocResult: TocResult = list
+        // A short list that starts at a high chapter number is the "latest chapters" block
+        // of a long book, when the page also has a link to the full list. It is not the book.
+        // The last page of a list on more pages has a "previous page" link, so it is not here.
+        if (tocResult.linkCount < SmartPageAnalyzer.GOOD_TOC_LINKS &&
+            tocResult.nextPageKeyword == null &&
+            SmartPageAnalyzer.findPrevPageLink(
+                tocFirstPage.doc, tocFirstPage.url, tocResult.chapterUrls.toSet()
+            ) == null &&
+            SmartPageAnalyzer.findTocLinks(tocFirstPage.doc, tocFirstPage.url, strongOnly = true)
+                .isNotEmpty()
+        ) {
+            val firstNumber = tocResult.chapterTitles
+                .mapNotNull { SmartPageAnalyzer.chapterNumber(it) }
+                .minOrNull()
+            if (firstNumber != null && firstNumber > 20 && firstNumber > tocResult.linkCount * 2) {
+                throw SmartImportException("只找到了最新的几章，没有找到完整的目录。请打开这本小说的目录页，再试一次。")
+            }
+        }
         val tocUrl = tocFirstPage.url
         val origin = NetworkUtils.getBaseUrl(tocUrl)
             ?: throw SmartImportException("这不是一个网页地址：$tocUrl")
@@ -384,14 +395,18 @@ object SmartBookImporter {
 
     /**
      * A longer list only wins when it is a list of the same book.
-     * @param guess true when no link text said that the page of [found] is the list
+     * @param folderIsEnough true when the same chapter folder shows that it is the same book
      */
-    private fun isBetterToc(found: TocResult, current: TocResult?, guess: Boolean): Boolean {
+    private fun isBetterToc(
+        found: TocResult,
+        current: TocResult?,
+        folderIsEnough: Boolean
+    ): Boolean {
         if (current == null) return true
         if (found.linkCount <= current.linkCount) return false
         // The first page of a long list does not hold the newest chapters, but all chapters
         // of one book are in one folder.
-        if (!guess && SmartPageAnalyzer.chapterFolder(found.chapterUrls) ==
+        if (folderIsEnough && SmartPageAnalyzer.chapterFolder(found.chapterUrls) ==
             SmartPageAnalyzer.chapterFolder(current.chapterUrls)
         ) return true
         val urls = found.chapterUrls.toHashSet()
