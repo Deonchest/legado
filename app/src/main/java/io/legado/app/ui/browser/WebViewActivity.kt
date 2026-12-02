@@ -97,8 +97,8 @@ class WebViewActivity : VMBaseActivity<ActivityWebViewBinding, WebViewModel>() {
     private var isCloudflareChallenge = false
     private var smartCheckDone = false
 
-    /** True for the browser of the web search. It has the button that adds a book. */
-    private val isSmartSearch by lazy { intent.getBooleanExtra("smartSearch", false) }
+    /** True when this browser has the menu item that adds the book of the page. */
+    private val canSmartAdd by lazy { intent.getStringExtra("verificationResultKey") == null }
 
     /** What the page loaded after it opened. The import looks there for the full list. */
     private val smartLoads = SmartLoadLog()
@@ -687,17 +687,17 @@ class WebViewActivity : VMBaseActivity<ActivityWebViewBinding, WebViewModel>() {
 
         /**
          * Android calls this for each thing that the page loads, on a background thread.
-         * Nothing changes for the load. In the web search, the address is put in a log.
+         * Nothing changes for the load. The address is put in a log for the import.
          */
         override fun shouldInterceptRequest(
             view: WebView?,
             request: WebResourceRequest?
         ): WebResourceResponse? {
-            if (request != null && isSmartSearch) {
+            if (request != null && canSmartAdd) {
                 kotlin.runCatching {
                     if (request.isForMainFrame) {
                         // A new page. The loads of the old page are not its loads.
-                        smartLoads.clear()
+                        smartLoads.clear(request.url.toString())
                     } else if (request.method.equals("GET", true)) {
                         smartLoads.add(request.url.toString())
                     }

@@ -622,23 +622,24 @@ class SmartPageAnalyzerTest {
             "https://x.com/ajax/chapterlist/84230.html",
             "https://x.com/addbookcase/84230",
             "https://x.com/txt/84230/7.html",
-            "https://x.com/api/more/84230?_=1700000000000",
+            "https://x.com/api/more?bid=84230&_=1700000000000&token=abcdef0123456789abcd",
             "https://x.com/api/more/99999",
             "https://x.com/book/84230",
             "data:text/html,84230"
         )
-        // First the address with a list word, then the newest.
+        // First the address with a list word, then the newest. The values of one visit
+        // are gone.
         assertEquals(
             listOf(
                 "https://x.com/ajax/chapterlist/84230.html",
-                "https://x.com/api/more/84230?_=1700000000000",
+                "https://x.com/api/more?bid=84230",
                 "https://x.com/e/hits/84230"
             ),
             SmartPageAnalyzer.findFullListLoads(loads, page, emptySet(), "txt/84230")
         )
         // An address that is known is not the full list.
         assertEquals(
-            listOf("https://x.com/api/more/84230?_=1700000000000", "https://x.com/e/hits/84230"),
+            listOf("https://x.com/api/more?bid=84230", "https://x.com/e/hits/84230"),
             SmartPageAnalyzer.findFullListLoads(
                 loads, page, setOf("https://x.com/ajax/chapterlist/84230.html"), "txt/84230"
             )
@@ -651,35 +652,73 @@ class SmartPageAnalyzerTest {
         assertEquals(
             "@js:var m=String(baseUrl).split(',{')[0]" +
                     ".replace(/^[a-z]+:\\/\\/[^\\/]+/i,'').match(/\\d+/g);" +
-                    "(m?m.length:0)>0?'https://x.com/api/more/'+m[0]+'?_=1700000000000':''",
-            SmartSourceRules.fullListRule(page, "https://x.com/api/more/84230?_=1700000000000", false)
+                    "(m?m.length:0)>0?'https://x.com/api/more?bid='+m[0]+'':''",
+            SmartSourceRules.fullListRule(page, "https://x.com/api/more?bid=84230", false)
+        )
+        assertTrue(SmartPageAnalyzer.hasListWord("https://x.com/ajax/chapterlist/84230.html"))
+        assertFalse(SmartPageAnalyzer.hasListWord("https://list.x.com/e/hits/84230"))
+    }
+
+    @Test
+    fun `an address from the browser loses the values of one visit`() {
+        val numbers = setOf("84230")
+        assertEquals(
+            "https://x.com/a?id=84230",
+            SmartPageAnalyzer.stableLoadAddress("https://x.com/a?id=84230&t=1&sign=abc#x", numbers)
+        )
+        assertEquals(
+            "https://x.com/a/84230",
+            SmartPageAnalyzer.stableLoadAddress("https://x.com/a/84230?_=1700000000000", numbers)
+        )
+        // A value that is the book number stays, also with a name like "key".
+        assertEquals(
+            "https://x.com/a?key=84230",
+            SmartPageAnalyzer.stableLoadAddress("https://x.com/a?key=84230", numbers)
+        )
+        // Short values with other names stay.
+        assertEquals(
+            "https://x.com/a/84230?page=2&sort=asc",
+            SmartPageAnalyzer.stableLoadAddress("https://x.com/a/84230?page=2&sort=asc", numbers)
+        )
+        assertEquals(
+            "https://x.com/a/84230",
+            SmartPageAnalyzer.stableLoadAddress("https://x.com/a/84230", numbers)
         )
     }
 
     @Test
     fun `the log of loads keeps the newest addresses that can be pages`() {
         val log = SmartLoadLog(3)
-        log.add("https://x.com/a.png")
-        log.add("https://x.com/font.woff2?v=2")
-        log.add("https://x.com/video.mp4")
+        log.clear("https://www.x.com/book/84230/")
+        log.add("https://x.com/a84230.png")
+        log.add("https://x.com/font84230.woff2?v=2")
+        log.add("https://x.com/video84230.mp4")
         log.add("blob:https://x.com/1234")
-        log.add("https://x.com/" + "a".repeat(SmartLoadLog.MAX_LENGTH))
+        log.add("https://x.com/" + "1".repeat(SmartLoadLog.MAX_LENGTH))
+        // An address with no number is not the list of a book.
+        log.add("https://x.com/ajax/list")
+        // Another site.
+        log.add("https://ads.other.com/show/84230")
         assertTrue(log.snapshot().isEmpty())
-        log.add("https://x.com/1")
-        log.add("https://x.com/2")
-        log.add("https://x.com/3")
+        log.add("https://x.com/11")
+        log.add("https://api.x.com/22")
+        log.add("https://x.com/33")
         // An address that comes again becomes the newest.
-        log.add("https://x.com/1")
+        log.add("https://x.com/11")
         assertEquals(
-            listOf("https://x.com/2", "https://x.com/3", "https://x.com/1"), log.snapshot()
+            listOf("https://api.x.com/22", "https://x.com/33", "https://x.com/11"),
+            log.snapshot()
         )
         // The oldest goes out when the log is full.
-        log.add("https://x.com/4")
+        log.add("https://x.com/44")
         assertEquals(
-            listOf("https://x.com/3", "https://x.com/1", "https://x.com/4"), log.snapshot()
+            listOf("https://x.com/33", "https://x.com/11", "https://x.com/44"), log.snapshot()
         )
         log.clear()
         assertTrue(log.snapshot().isEmpty())
+        // When the page is not known, the log keeps the addresses of each site.
+        log.add("https://ads.other.com/show/84230")
+        assertEquals(listOf("https://ads.other.com/show/84230"), log.snapshot())
     }
 
     @Test

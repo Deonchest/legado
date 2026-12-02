@@ -613,13 +613,11 @@ object SmartBookImporter {
                     NetworkUtils.getSubDomain(it) == site &&
                     SmartSourceRules.fullListRule(page.url, it, false) != null
         }
-        // An address that the browser loaded is better than an address from a text.
-        val fromLoads = SmartPageAnalyzer.findFullListLoads(pageLoads, page.url, known, folder)
-            .filter(usable).take(MAX_FULL_LIST_LOADS)
+        val loads = SmartPageAnalyzer.findFullListLoads(pageLoads, page.url, known, folder)
+            .filter(usable)
         val fromText = SmartPageAnalyzer.findFullListLinks(page.html, page.url, known, folder)
             .filter(usable).take(MAX_FULL_LIST_LOADS)
-        val links = (fromLoads + fromText).distinct()
-        if (links.isEmpty()) return null
+        if (loads.isEmpty() && fromText.isEmpty()) return null
         // A guessed address can fail in a way that says nothing about the site.
         val state = session.loadState()
         try {
@@ -631,9 +629,18 @@ object SmartBookImporter {
                 list
             }
             val servedCount = served?.linkCount ?: 0
+            // The browser shows more chapters than the site sends. So the page loaded the
+            // rest, and each address that it loaded can be the one. In the other case only
+            // an address with a word like "chapter" is worth a load.
+            val grew = fromBrowser && list.linkCount > servedCount
+            val fromLoads = loads.filter { grew || SmartPageAnalyzer.hasListWord(it) }
+                .take(MAX_FULL_LIST_LOADS)
+            // An address that the browser loaded is better than an address from a text.
+            val links = (fromLoads + fromText).distinct()
             for (link in links) {
                 currentCoroutineContext().ensureActive()
-                val loaded = session.fetch(link) {
+                // The page loaded such an address as data. It needs no browser to show it.
+                val loaded = session.fetch(link, tryWebView = link !in fromLoads) {
                     SmartPageAnalyzer.detectToc(it.doc, it.url) != null
                 } ?: continue
                 val full = SmartPageAnalyzer.detectToc(loaded.doc, loaded.url) ?: continue
@@ -896,14 +903,21 @@ object SmartBookImporter {
 
         /**
          * Loads [url] with a plain request first and with the hidden web view second.
+         * @param tryWebView false for an address that needs no browser to show its content.
+         * Then the hidden web view loads it only when the site blocks plain requests.
          * @param accept tells whether the page has what the caller needs
          * @return the page, or null when both ways failed
          */
-        suspend fun fetch(url: String, accept: (Page) -> Boolean): Page? {
+        suspend fun fetch(
+            url: String,
+            tryWebView: Boolean = true,
+            accept: (Page) -> Boolean
+        ): Page? {
             var plain: Page? = null
             if (!needWebView) {
                 plain = load(url, false)
                 if (plain != null && accept(plain)) return plain
+                if (!tryWebView && !needWebView) return plain
             }
             // A site that wants a click from the user makes the web view wait a long time.
             if (webViewFails >= 2) return plain

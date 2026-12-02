@@ -327,6 +327,11 @@ object SmartPageAnalyzer {
     private val staticFile =
         Regex("\\.(js|css|png|jpe?g|gif|ico|svg|webp|woff2?|ttf|txt|zip|rar|epub|apk)$")
     private val mediaFile = Regex("\\.(mp3|mp4|m4a|webm|ogg|wav|m3u8|ts|bmp|avif|eot|otf|map)$")
+    private val visitParam = Regex(
+        "_|_t|t|ts|time|timestamp|rand|random|rnd|r|cb|callback|token|sign|sig|signature|" +
+                "key|nonce|uid|sid|session|sessionid"
+    )
+    private val longNumber = Regex("\\d{10,}")
     private val digitRun = Regex("\\d+")
 
     /** The part of [url] after the host: the path and the query. */
@@ -389,13 +394,43 @@ object SmartPageAnalyzer {
         val found = LinkedHashSet<String>()
         for (load in loads.asReversed()) {
             if (!canBePageLoad(load)) continue
-            val url = stripFragment(load)
+            val url = stableLoadAddress(load, numbers)
             if (url in found) continue
             if (!canBeFullList(url, pageUrl, known, numbers, chapterFolder)) continue
             found.add(url)
             if (found.size >= 20) break
         }
-        return found.sortedByDescending { fullListWords.containsMatchIn(pathPart(it).lowercase()) }
+        return found.sortedByDescending { hasListWord(it) }
+    }
+
+    /** True when [url] has a word like "chapter" or "list" after its host name. */
+    fun hasListWord(url: String): Boolean {
+        return fullListWords.containsMatchIn(pathPart(url).lowercase())
+    }
+
+    /**
+     * Makes an address that the browser loaded good for a book source: without the values
+     * that are for one visit only. A time, a random value, a key of the user. A source
+     * with such a value works today and fails tomorrow, and a key is private.
+     *
+     * A value that is a number of the page, for example the book number, stays.
+     * When the site needs a value that is gone, the address gives no list and the import
+     * does not use it.
+     * @param numbers the numbers in the address of the page
+     */
+    fun stableLoadAddress(url: String, numbers: Set<String>): String {
+        val clean = stripFragment(url)
+        val query = clean.substringAfter('?', "")
+        if (query.isEmpty()) return clean
+        val kept = query.split('&').filter { part ->
+            if (part.isEmpty()) return@filter false
+            val name = part.substringBefore('=').lowercase()
+            val value = part.substringAfter('=', "")
+            value in numbers || !(visitParam.matches(name) || longNumber.matches(value) ||
+                    value.length >= 16)
+        }
+        val base = clean.substringBefore('?')
+        return if (kept.isEmpty()) base else base + "?" + kept.joinToString("&")
     }
 
     /** False for an address that is not a page: a picture, a script, a font. */
