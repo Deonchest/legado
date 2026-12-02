@@ -182,13 +182,16 @@ class WebViewModel(application: Application) : BaseViewModel(application) {
     fun smartAddToShelf(
         url: String,
         html: String?,
+        pageLoads: List<String>,
         replace: SmartBookImporter.ReplaceTarget?,
         success: (SmartBookImporter.ImportResult) -> Unit,
         error: (String) -> Unit,
         onDone: () -> Unit
     ): Coroutine<SmartBookImporter.ImportResult> {
         return execute {
-            SmartBookImporter.importFromPage(url, html, replace = replace)
+            SmartBookImporter.importFromPage(
+                url, html, replace = replace, pageLoads = pageLoads
+            )
         }.onSuccess {
             success.invoke(it)
         }.onError {

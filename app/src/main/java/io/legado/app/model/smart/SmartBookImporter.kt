@@ -43,7 +43,11 @@ object SmartBookImporter {
     /** Most pages to open after a short list is in hand. A short book has no longer list. */
     private const val MAX_HOPS_WITH_LIST = 2
 
-    /** Most addresses to open while looking for the full list of a list with a button. */
+    /**
+     * Most addresses to open while looking for the full list of a list with a button. The
+     * limit is for the addresses from the text of the page, and one more time for the
+     * addresses that the browser loaded.
+     */
     private const val MAX_FULL_LIST_LOADS = 3
 
     /** Most pages to go back to reach the first page of a chapter list. */
@@ -137,12 +141,15 @@ object SmartBookImporter {
      * @param groupId bookshelf group of the new book, 0 for none
      * @param replace set for a change of source. The book and the chapters come back in the
      * result and nothing is saved to the bookshelf.
+     * @param pageLoads addresses that the page loaded in the browser, oldest first. One of
+     * them can be the full chapter list of a page with a "show all chapters" button.
      */
     suspend fun importFromPage(
         pageUrl: String,
         pageHtml: String? = null,
         groupId: Long = 0,
-        replace: ReplaceTarget? = null
+        replace: ReplaceTarget? = null,
+        pageLoads: List<String> = emptyList()
     ): ImportResult = withContext(Dispatchers.IO) {
         upgradeSources()
         val startUrl = cleanUrl(pageUrl)
@@ -277,8 +284,11 @@ object SmartBookImporter {
         // Step 1c: a page can show a part of the list and load the rest with a button.
         var fullListUrl: String? = null
         if (list.nextPageKeyword == null) {
+            val fromBrowser = tocFirstPage === browserPage
             val full = findFullList(
-                session, tocFirstPage, list, tocFirstPage === browserPage, site, visited
+                session, tocFirstPage, list, fromBrowser, site, visited,
+                // The loads are those of the page of the browser, not of another page.
+                if (fromBrowser) pageLoads else emptyList()
             )
             if (full != null) {
                 fullListUrl = full.first
@@ -584,6 +594,7 @@ object SmartBookImporter {
      * of the list and loads the rest with a button.
      * @param fromBrowser true when [page] is the page of the browser. The user can have used
      * the button there, so the page can have more chapters than the site sends.
+     * @param pageLoads addresses that [page] loaded in the browser, oldest first
      * @return the address and its list, or null when the page has the full list
      */
     private suspend fun findFullList(
@@ -592,16 +603,22 @@ object SmartBookImporter {
         list: TocResult,
         fromBrowser: Boolean,
         site: String?,
-        visited: Set<String>
+        visited: Set<String>,
+        pageLoads: List<String>
     ): Pair<String, TocResult>? {
         val folder = SmartPageAnalyzer.chapterFolder(list.chapterUrls)
-        val links = SmartPageAnalyzer.findFullListLinks(
-            page.html, page.url, list.chapterUrls.toSet(), folder
-        ).filter {
+        val known = list.chapterUrls.toSet()
+        val usable: (String) -> Boolean = {
             it !in visited && !sameAddress(it, page.url) &&
                     NetworkUtils.getSubDomain(it) == site &&
                     SmartSourceRules.fullListRule(page.url, it, false) != null
         }
+        // An address that the browser loaded is better than an address from a text.
+        val fromLoads = SmartPageAnalyzer.findFullListLoads(pageLoads, page.url, known, folder)
+            .filter(usable).take(MAX_FULL_LIST_LOADS)
+        val fromText = SmartPageAnalyzer.findFullListLinks(page.html, page.url, known, folder)
+            .filter(usable).take(MAX_FULL_LIST_LOADS)
+        val links = (fromLoads + fromText).distinct()
         if (links.isEmpty()) return null
         // A guessed address can fail in a way that says nothing about the site.
         val state = session.loadState()
@@ -614,7 +631,7 @@ object SmartBookImporter {
                 list
             }
             val servedCount = served?.linkCount ?: 0
-            for (link in links.take(MAX_FULL_LIST_LOADS)) {
+            for (link in links) {
                 currentCoroutineContext().ensureActive()
                 val loaded = session.fetch(link) {
                     SmartPageAnalyzer.detectToc(it.doc, it.url) != null

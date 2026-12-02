@@ -326,6 +326,7 @@ object SmartPageAnalyzer {
     )
     private val staticFile =
         Regex("\\.(js|css|png|jpe?g|gif|ico|svg|webp|woff2?|ttf|txt|zip|rar|epub|apk)$")
+    private val mediaFile = Regex("\\.(mp3|mp4|m4a|webm|ogg|wav|m3u8|ts|bmp|avif|eot|otf|map)$")
     private val digitRun = Regex("\\d+")
 
     /** The part of [url] after the host: the path and the query. */
@@ -355,25 +356,75 @@ object SmartPageAnalyzer {
     ): List<String> {
         val numbers = pathNumbers(pageUrl).filter { it.length >= 2 }.toSet()
         if (numbers.isEmpty()) return emptyList()
-        val self = stripFragment(pageUrl)
-        // The same page under another host name or with "http" is not a second address.
-        val selfPath = pathPart(pageUrl).trimEnd('/')
         val found = LinkedHashSet<String>()
         for (match in quotedAddress.findAll(html)) {
             val url = absoluteUrl(pageUrl, match.groupValues[1])?.let { stripFragment(it) }
                 ?: continue
-            if (url == self || url in known || url in found) continue
-            if (pathPart(url).trimEnd('/') == selfPath) continue
-            val path = pathPart(url).lowercase()
-            if (!fullListWords.containsMatchIn(path)) continue
-            if (otherActionWords.containsMatchIn(path)) continue
-            if (staticFile.containsMatchIn(path.substringBefore('?'))) continue
-            if (digitRun.findAll(path).none { it.value in numbers }) continue
-            if (chapterFolder != null && folderPath(url) == chapterFolder) continue
+            if (url in found) continue
+            if (!fullListWords.containsMatchIn(pathPart(url).lowercase())) continue
+            if (!canBeFullList(url, pageUrl, known, numbers, chapterFolder)) continue
             found.add(url)
             if (found.size >= 20) break
         }
         return found.sortedByDescending { strongListWords.containsMatchIn(pathPart(it).lowercase()) }
+    }
+
+    /**
+     * Picks the addresses that can give the full chapter list from the addresses that the
+     * page loaded in the browser. See [SmartLoadLog].
+     *
+     * The browser loaded these addresses, so they are not guesses from a text. They do not
+     * need a word like "chapter". The other conditions of [findFullListLinks] apply.
+     * @param loads the addresses, oldest first
+     * @return newest first, and before that the addresses with a word like "chapter"
+     */
+    fun findFullListLoads(
+        loads: List<String>,
+        pageUrl: String,
+        known: Set<String>,
+        chapterFolder: String?
+    ): List<String> {
+        val numbers = pathNumbers(pageUrl).filter { it.length >= 2 }.toSet()
+        if (numbers.isEmpty()) return emptyList()
+        val found = LinkedHashSet<String>()
+        for (load in loads.asReversed()) {
+            if (!canBePageLoad(load)) continue
+            val url = stripFragment(load)
+            if (url in found) continue
+            if (!canBeFullList(url, pageUrl, known, numbers, chapterFolder)) continue
+            found.add(url)
+            if (found.size >= 20) break
+        }
+        return found.sortedByDescending { fullListWords.containsMatchIn(pathPart(it).lowercase()) }
+    }
+
+    /** False for an address that is not a page: a picture, a script, a font. */
+    fun canBePageLoad(url: String): Boolean {
+        if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) return false
+        val path = pathPart(url).substringBefore('?').lowercase()
+        return !staticFile.containsMatchIn(path) && !mediaFile.containsMatchIn(path)
+    }
+
+    /**
+     * The conditions that each address of a full chapter list must agree with.
+     * @param numbers the numbers in the address of the page. One is the number of the book.
+     */
+    private fun canBeFullList(
+        url: String,
+        pageUrl: String,
+        known: Set<String>,
+        numbers: Set<String>,
+        chapterFolder: String?
+    ): Boolean {
+        if (url == stripFragment(pageUrl) || url in known) return false
+        // The same page under another host name or with "http" is not a second address.
+        if (pathPart(url).trimEnd('/') == pathPart(pageUrl).trimEnd('/')) return false
+        val path = pathPart(url).lowercase()
+        if (otherActionWords.containsMatchIn(path)) return false
+        if (staticFile.containsMatchIn(path.substringBefore('?'))) return false
+        if (digitRun.findAll(path).none { it.value in numbers }) return false
+        if (chapterFolder != null && folderPath(url) == chapterFolder) return false
+        return true
     }
 
     /**

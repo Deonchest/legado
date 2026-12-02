@@ -614,6 +614,75 @@ class SmartPageAnalyzerTest {
     }
 
     @Test
+    fun `finds the full chapter list in the addresses that the browser loaded`() {
+        val page = "https://x.com/book/84230/"
+        val loads = listOf(
+            "https://x.com/static/app.js?v=84230",
+            "https://x.com/e/hits/84230",
+            "https://x.com/ajax/chapterlist/84230.html",
+            "https://x.com/addbookcase/84230",
+            "https://x.com/txt/84230/7.html",
+            "https://x.com/api/more/84230?_=1700000000000",
+            "https://x.com/api/more/99999",
+            "https://x.com/book/84230",
+            "data:text/html,84230"
+        )
+        // First the address with a list word, then the newest.
+        assertEquals(
+            listOf(
+                "https://x.com/ajax/chapterlist/84230.html",
+                "https://x.com/api/more/84230?_=1700000000000",
+                "https://x.com/e/hits/84230"
+            ),
+            SmartPageAnalyzer.findFullListLoads(loads, page, emptySet(), "txt/84230")
+        )
+        // An address that is known is not the full list.
+        assertEquals(
+            listOf("https://x.com/api/more/84230?_=1700000000000", "https://x.com/e/hits/84230"),
+            SmartPageAnalyzer.findFullListLoads(
+                loads, page, setOf("https://x.com/ajax/chapterlist/84230.html"), "txt/84230"
+            )
+        )
+        // A page with no number in its address has no book number to look for.
+        assertTrue(
+            SmartPageAnalyzer.findFullListLoads(loads, "https://x.com/", emptySet(), null).isEmpty()
+        )
+        // The rule of the source can take the book number from the page.
+        assertEquals(
+            "@js:var m=String(baseUrl).split(',{')[0]" +
+                    ".replace(/^[a-z]+:\\/\\/[^\\/]+/i,'').match(/\\d+/g);" +
+                    "(m?m.length:0)>0?'https://x.com/api/more/'+m[0]+'?_=1700000000000':''",
+            SmartSourceRules.fullListRule(page, "https://x.com/api/more/84230?_=1700000000000", false)
+        )
+    }
+
+    @Test
+    fun `the log of loads keeps the newest addresses that can be pages`() {
+        val log = SmartLoadLog(3)
+        log.add("https://x.com/a.png")
+        log.add("https://x.com/font.woff2?v=2")
+        log.add("https://x.com/video.mp4")
+        log.add("blob:https://x.com/1234")
+        log.add("https://x.com/" + "a".repeat(SmartLoadLog.MAX_LENGTH))
+        assertTrue(log.snapshot().isEmpty())
+        log.add("https://x.com/1")
+        log.add("https://x.com/2")
+        log.add("https://x.com/3")
+        // An address that comes again becomes the newest.
+        log.add("https://x.com/1")
+        assertEquals(
+            listOf("https://x.com/2", "https://x.com/3", "https://x.com/1"), log.snapshot()
+        )
+        // The oldest goes out when the log is full.
+        log.add("https://x.com/4")
+        assertEquals(
+            listOf("https://x.com/3", "https://x.com/1", "https://x.com/4"), log.snapshot()
+        )
+        log.clear()
+        assertTrue(log.snapshot().isEmpty())
+    }
+
+    @Test
     fun `the rule of a full chapter list puts the book number into the address`() {
         val page = "https://twkan.com/book/84230/index.html"
         val full = "https://twkan.com/ajax_novels/chapterlist/84230.html"

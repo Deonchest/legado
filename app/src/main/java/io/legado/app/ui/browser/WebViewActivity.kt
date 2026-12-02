@@ -14,6 +14,7 @@ import android.webkit.CookieManager
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -78,6 +79,7 @@ import org.apache.commons.text.StringEscapeUtils
 import android.content.Intent
 import io.legado.app.help.IntentData
 import io.legado.app.model.smart.SmartBookImporter
+import io.legado.app.model.smart.SmartLoadLog
 
 class WebViewActivity : VMBaseActivity<ActivityWebViewBinding, WebViewModel>() {
     companion object {
@@ -94,6 +96,12 @@ class WebViewActivity : VMBaseActivity<ActivityWebViewBinding, WebViewModel>() {
     private var webPic: String? = null
     private var isCloudflareChallenge = false
     private var smartCheckDone = false
+
+    /** True for the browser of the web search. It has the button that adds a book. */
+    private val isSmartSearch by lazy { intent.getBooleanExtra("smartSearch", false) }
+
+    /** What the page loaded after it opened. The import looks there for the full list. */
+    private val smartLoads = SmartLoadLog()
     private var isFullScreen = false
     private var isWebFullscreen = false
     private var orientationBeforeWebFullscreen: Int? = null
@@ -327,6 +335,7 @@ class WebViewActivity : VMBaseActivity<ActivityWebViewBinding, WebViewModel>() {
         // The import needs the cookies that the site gave after the last page load, such as
         // the pass of a site check.
         CookieStore.setCookie(url, CookieManager.getInstance().getCookie(url))
+        val pageLoads = smartLoads.snapshot()
         currentWebView.evaluateJavascript("document.documentElement.outerHTML") { raw ->
             if (isFinishing || isDestroyed) return@evaluateJavascript
             val html = kotlin.runCatching {
@@ -336,6 +345,7 @@ class WebViewActivity : VMBaseActivity<ActivityWebViewBinding, WebViewModel>() {
             val job = viewModel.smartAddToShelf(
                 url = url,
                 html = html,
+                pageLoads = pageLoads,
                 replace = smartReplace,
                 success = { result ->
                     val target = smartReplace
@@ -673,6 +683,27 @@ class WebViewActivity : VMBaseActivity<ActivityWebViewBinding, WebViewModel>() {
                 return shouldOverrideUrlLoading(it.toUri())
             }
             return true
+        }
+
+        /**
+         * Android calls this for each thing that the page loads, on a background thread.
+         * Nothing changes for the load. In the web search, the address is put in a log.
+         */
+        override fun shouldInterceptRequest(
+            view: WebView?,
+            request: WebResourceRequest?
+        ): WebResourceResponse? {
+            if (request != null && isSmartSearch) {
+                kotlin.runCatching {
+                    if (request.isForMainFrame) {
+                        // A new page. The loads of the old page are not its loads.
+                        smartLoads.clear()
+                    } else if (request.method.equals("GET", true)) {
+                        smartLoads.add(request.url.toString())
+                    }
+                }
+            }
+            return super.shouldInterceptRequest(view, request)
         }
 
         override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
