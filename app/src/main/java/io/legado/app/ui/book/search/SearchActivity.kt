@@ -127,6 +127,7 @@ class SearchActivity : VMBaseActivity<ActivityBookSearchBinding, SearchViewModel
         precisionSearchMenuItem?.isChecked = getPrefBoolean(PreferKey.precisionSearch)
         showReadRecordMenuItem = menu.findItem(R.id.menu_show_read_record)
         showReadRecordMenuItem?.isChecked = AppConfig.showSearchReadRecord
+        menu.findItem(R.id.menu_web_search_default)?.isChecked = isWebSearchDefault()
         return super.onCompatCreateOptionsMenu(menu)
     }
 
@@ -184,6 +185,21 @@ class SearchActivity : VMBaseActivity<ActivityBookSearchBinding, SearchViewModel
         }
     }
 
+    /** True when a search goes to the web. False when it uses the book sources. */
+    private fun isWebSearchDefault(): Boolean {
+        return getPrefBoolean(WebSearchEngines.PREF_DEFAULT, true)
+    }
+
+    /** Searches the key with the book sources. */
+    private fun searchSources(key: String) {
+        searchView.clearFocus()
+        isManualStopSearch = false
+        viewModel.saveSearchKey(key)
+        viewModel.searchKey = ""
+        viewModel.search(key)
+        visibleInputHelp(false)
+    }
+
     private fun selectWebSearchEngine() {
         val engines = WebSearchEngines.all
         selector(R.string.web_search_engine, engines.map { it.name }) { _, index ->
@@ -201,7 +217,12 @@ class SearchActivity : VMBaseActivity<ActivityBookSearchBinding, SearchViewModel
                 )
                 precisionSearchMenuItem?.isChecked = getPrefBoolean(PreferKey.precisionSearch)
                 searchView.query?.toString()?.trim()?.let {
-                    searchView.setQuery(it, true)
+                    // A new search with the sources. It must not open the web search.
+                    if (isWebSearchDefault()) {
+                        if (it.isNotEmpty() && adapter.isNotEmpty()) searchSources(it)
+                    } else {
+                        searchView.setQuery(it, true)
+                    }
                 }
             }
 
@@ -216,6 +237,16 @@ class SearchActivity : VMBaseActivity<ActivityBookSearchBinding, SearchViewModel
             R.id.menu_source_manage -> startActivity<BookSourceActivity>()
             R.id.menu_web_search -> startWebSearch()
             R.id.menu_web_search_engine -> selectWebSearchEngine()
+            R.id.menu_web_search_default -> {
+                putPrefBoolean(WebSearchEngines.PREF_DEFAULT, !isWebSearchDefault())
+                item.isChecked = isWebSearchDefault()
+            }
+
+            R.id.menu_source_search -> {
+                searchView.query?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                    searchSources(it)
+                }
+            }
             R.id.menu_log -> showDialogFragment(AppLogDialog())
             R.id.menu_1 -> viewModel.searchScope.update("")
             else -> {
@@ -235,14 +266,15 @@ class SearchActivity : VMBaseActivity<ActivityBookSearchBinding, SearchViewModel
         searchView.queryHint = getString(R.string.search_book_key)
         searchView.setOnQueryTextListener(object : SearchView.OnQueryTextListener {
             override fun onQueryTextSubmit(query: String): Boolean {
-                searchView.clearFocus()
-                query.trim().let { searchKey ->
-                    isManualStopSearch = false
+                val searchKey = query.trim()
+                if (isWebSearchDefault() && searchKey.isNotEmpty()) {
+                    // The web search is the default. The menu has the search with book sources.
+                    searchView.clearFocus()
                     viewModel.saveSearchKey(searchKey)
-                    viewModel.searchKey = ""
-                    viewModel.search(searchKey)
+                    startWebSearch()
+                    return true
                 }
-                visibleInputHelp(false)
+                searchSources(searchKey)
                 return true
             }
 

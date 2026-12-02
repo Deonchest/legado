@@ -316,6 +316,62 @@ object SmartPageAnalyzer {
                 metaContent(doc, "og:novel:author").isNotBlank()
     }
 
+    private val quotedAddress = Regex("[\"']((?:https?:)?/[^\"'\\s<>\\\\]{2,300})[\"']")
+    private val fullListWords = Regex("chapter|catalog|mulu|zhangjie|toc|dir|list|volume|menu")
+    private val strongListWords = Regex("chapter|catalog|mulu|zhangjie")
+    private val otherActionWords = Regex(
+        "bookcase|addbook|vote|rating|recommend|comment|review|login|logout|register|" +
+                "pay|buy|report|search|download|delete"
+    )
+    private val staticFile =
+        Regex("\\.(js|css|png|jpe?g|gif|ico|svg|webp|woff2?|ttf|txt|zip|rar|epub|apk)$")
+    private val digitRun = Regex("\\d+")
+
+    /** The part of [url] after the host: the path and the query. */
+    fun pathPart(url: String): String {
+        return url.substringBefore('#').substringAfter("://").substringAfter('/', "")
+    }
+
+    /** The numbers in the path of [url], in order. One of them is the number of the book. */
+    fun pathNumbers(url: String): List<String> {
+        return digitRun.findAll(pathPart(url)).map { it.value }.toList()
+    }
+
+    /**
+     * Finds addresses in the scripts and tags of a chapter list page that can give the full
+     * chapter list. Some sites show a part of the list and load the rest with a button
+     * ("展开全部章节"). The address of that load is in the page as a text.
+     *
+     * An address is a guess. It must have a word like "chapter" or "list", it must have the
+     * book number of [pageUrl], and it must not be a chapter of the book.
+     * @param known addresses that are not the full list: pages that are open, chapters
+     */
+    fun findFullListLinks(
+        html: String,
+        pageUrl: String,
+        known: Set<String>,
+        chapterFolder: String?
+    ): List<String> {
+        val numbers = pathNumbers(pageUrl).filter { it.length >= 2 }.toSet()
+        if (numbers.isEmpty()) return emptyList()
+        val self = stripFragment(pageUrl)
+        val found = LinkedHashSet<String>()
+        for (match in quotedAddress.findAll(html)) {
+            val url = absoluteUrl(pageUrl, match.groupValues[1])?.let { stripFragment(it) }
+                ?: continue
+            if (url == self || url in known || url in found) continue
+            val path = pathPart(url).lowercase()
+            if (!fullListWords.containsMatchIn(path)) continue
+            if (otherActionWords.containsMatchIn(path)) continue
+            if (staticFile.containsMatchIn(path.substringBefore('?'))) continue
+            if (digitRun.findAll(path).none { it.value in numbers }) continue
+            if (chapterFolder != null && folderPath(url) == chapterFolder) continue
+            found.add(url)
+            if (found.size >= 20) break
+        }
+        return found.sortedByDescending { strongListWords.containsMatchIn(pathPart(it).lowercase()) }
+    }
+
     /**
      * Returns links that probably lead to the full chapter list, best guess first.
      * The parent folder of [pageUrl] is the last guess.

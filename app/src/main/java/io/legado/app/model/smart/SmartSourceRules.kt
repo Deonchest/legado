@@ -24,7 +24,9 @@ data class SmartSourceSpec(
     val infoIntro: String?,
     val infoCoverUrl: String?,
     val infoKind: String,
-    val infoLastChapter: String
+    val infoLastChapter: String,
+    /** Rule for the address of the full chapter list, when the list page shows a part only. */
+    val infoTocUrl: String? = null
 )
 
 object SmartSourceRules {
@@ -108,7 +110,8 @@ object SmartSourceRules {
         content: ContentResult,
         useWebView: Boolean,
         reverse: Boolean = toc.reverse,
-        novelMetaOnListPage: Boolean = false
+        novelMetaOnListPage: Boolean = false,
+        fullListUrl: String? = null
     ): SmartSourceSpec {
         val selector = content.selector
         val contentRule = when (content.mode) {
@@ -130,8 +133,48 @@ object SmartSourceRules {
             infoCoverUrl = if (novelMetaOnListPage) metaRule("og:image") else null,
             infoKind = metaRule("og:novel:category"),
             infoLastChapter = "@css:meta[property=\"og:novel:latest_chapter_name\"]@content" +
-                    "||meta[property=\"og:novel:lastest_chapter_name\"]@content"
+                    "||meta[property=\"og:novel:lastest_chapter_name\"]@content",
+            infoTocUrl = fullListUrl?.let { fullListRule(tocUrl, it, useWebView) }
         )
+    }
+
+    /**
+     * Rule that makes the address of the full chapter list from the address of the list page.
+     * Some sites show a part of the list and load the rest from a second address. That
+     * address is the same for all books, with the number of the book in it.
+     *
+     * The rule takes the numbers in the path of the list page, and puts one of them into
+     * [fullUrl] at the place of the book number. So the rule works for other books too.
+     * Returns null when [fullUrl] has no number of [pageUrl], or has a sign that a rule
+     * cannot hold.
+     */
+    fun fullListRule(pageUrl: String, fullUrl: String, useWebView: Boolean): String? {
+        val pageNumbers = SmartPageAnalyzer.pathNumbers(pageUrl)
+        val pathStart = fullUrl.indexOf('/', fullUrl.indexOf("://") + 3)
+        if (pathStart < 0) return null
+        val number = Regex("\\d+").findAll(fullUrl, pathStart)
+            .filter { it.value.length >= 2 && it.value in pageNumbers }
+            .maxByOrNull { it.value.length }
+            ?: return null
+        val index = pageNumbers.indexOf(number.value)
+        val prefix = fullUrl.substring(0, number.range.first)
+        val suffix = fullUrl.substring(number.range.last + 1)
+        if (!isPlainForRule(prefix) || !isPlainForRule(suffix)) return null
+        val tail = if (useWebView) {
+            "+\"" + WEB_VIEW_OPTION.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+        } else {
+            ""
+        }
+        // The address of the book can have a web view option after ",{". The numbers of the
+        // host are not numbers of the book.
+        return "@js:var m=String(baseUrl).split(',{')[0]" +
+                ".replace(/^[a-z]+:\\/\\/[^\\/]+/i,'').match(/\\d+/g);" +
+                "(m?m.length:0)>$index?'$prefix'+m[$index]+'$suffix'$tail:''"
+    }
+
+    /** False when [text] has a sign that ends a script text or that the rule splitter uses. */
+    private fun isPlainForRule(text: String): Boolean {
+        return text.none { it in "'\"\\$#@{}<>" || it < ' ' }
     }
 
     fun urlTail(useWebView: Boolean): String = if (useWebView) WEB_VIEW_RULE_TAIL else ""

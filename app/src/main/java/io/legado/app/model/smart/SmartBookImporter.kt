@@ -43,6 +43,9 @@ object SmartBookImporter {
     /** Most pages to open after a short list is in hand. A short book has no longer list. */
     private const val MAX_HOPS_WITH_LIST = 2
 
+    /** Most addresses to open while looking for the full list of a list with a button. */
+    private const val MAX_FULL_LIST_LOADS = 3
+
     /** Most pages to go back to reach the first page of a chapter list. */
     private const val MAX_BACK_PAGES = 30
 
@@ -271,6 +274,17 @@ object SmartBookImporter {
             list = prevToc
         }
         val tocFirstPage: Page = listPage
+        // Step 1c: a page can show a part of the list and load the rest with a button.
+        var fullListUrl: String? = null
+        if (list.nextPageKeyword == null) {
+            val full = findFullList(
+                session, tocFirstPage, list, tocFirstPage === browserPage, site, visited
+            )
+            if (full != null) {
+                fullListUrl = full.first
+                list = full.second
+            }
+        }
         val tocResult: TocResult = list
         // A short list that starts at a high chapter number is the "latest chapters" block
         // of a long book. It is not the book. An error is better than a book with only the
@@ -351,7 +365,7 @@ object SmartBookImporter {
             currentCoroutineContext().ensureActive()
             // Other books depend on this source, so keep it as it is when it reads this book.
             try {
-                verified = verifyOld(source, tocUrl, tocResult, meta)
+                verified = verifyOld(source, tocUrl, tocResult, meta, fullListUrl)
                 break
             } catch (e: Throwable) {
                 currentCoroutineContext().ensureActive()
@@ -387,7 +401,7 @@ object SmartBookImporter {
                     try {
                         verified = verifyNew(
                             sourceKey, origin, tocUrl, tocResult, content, meta,
-                            useWebView, novelMeta, orderFrom, paging
+                            useWebView, novelMeta, orderFrom, paging, fullListUrl
                         )
                         break@attempts
                     } catch (e: Throwable) {
@@ -565,6 +579,57 @@ object SmartBookImporter {
         return meta.merge(info)
     }
 
+    /**
+     * Looks for the address that gives the full chapter list, for a page that shows a part
+     * of the list and loads the rest with a button.
+     * @param fromBrowser true when [page] is the page of the browser. The user can have used
+     * the button there, so the page can have more chapters than the site sends.
+     * @return the address and its list, or null when the page has the full list
+     */
+    private suspend fun findFullList(
+        session: Session,
+        page: Page,
+        list: TocResult,
+        fromBrowser: Boolean,
+        site: String?,
+        visited: Set<String>
+    ): Pair<String, TocResult>? {
+        val folder = SmartPageAnalyzer.chapterFolder(list.chapterUrls)
+        val links = SmartPageAnalyzer.findFullListLinks(
+            page.html, page.url, list.chapterUrls.toSet(), folder
+        ).filter {
+            it !in visited && NetworkUtils.getSubDomain(it) == site &&
+                    SmartSourceRules.fullListRule(page.url, it, false) != null
+        }
+        if (links.isEmpty()) return null
+        // The source gets the page as the site sends it, not as the browser shows it.
+        val served: TocResult? = if (fromBrowser) {
+            session.fetch(page.url) { true }?.let { SmartPageAnalyzer.detectToc(it.doc, it.url) }
+        } else {
+            list
+        }
+        val servedCount = served?.linkCount ?: 0
+        for (link in links.take(MAX_FULL_LIST_LOADS)) {
+            currentCoroutineContext().ensureActive()
+            val loaded = session.fetch(link) {
+                SmartPageAnalyzer.detectToc(it.doc, it.url) != null
+            } ?: continue
+            val full = SmartPageAnalyzer.detectToc(loaded.doc, loaded.url) ?: continue
+            if (full.nextPageKeyword != null) continue
+            // It must give more than the page gives, and not less than the browser shows.
+            if (full.linkCount <= servedCount) continue
+            if (full.linkCount * 10 < list.linkCount * 9) continue
+            // It must be the list of the same book.
+            if (SmartPageAnalyzer.chapterFolder(full.chapterUrls) != folder) continue
+            val fullUrls = full.chapterUrls.toSet()
+            val base = served ?: list
+            val covered = base.chapterUrls.count { it in fullUrls }
+            if (covered * 10 < base.chapterUrls.size * 8) continue
+            return link to full
+        }
+        return null
+    }
+
     private class Verified(
         val source: BookSource,
         val book: Book,
@@ -586,9 +651,21 @@ object SmartBookImporter {
         )
     }
 
-    /** Reads the chapter list of [book] with [source]. Throws when most chapters are missing. */
-    private suspend fun readChapters(source: BookSource, book: Book, toc: TocResult): List<BookChapter> {
+    /**
+     * Reads the chapter list of [book] with [source]. Throws when most chapters are missing.
+     * @param fullListUrl the address that the source must take the list from, if there is one
+     */
+    private suspend fun readChapters(
+        source: BookSource,
+        book: Book,
+        toc: TocResult,
+        fullListUrl: String?
+    ): List<BookChapter> {
         WebBook.getBookInfoAwait(source, book, canReName = false)
+        if (fullListUrl != null && SmartSourceRules.plainUrl(book.tocUrl) != fullListUrl) {
+            // The source reads the list page, and that page shows a part of the list only.
+            throw SmartImportException("这个书源读不到完整的目录")
+        }
         val chapters = WebBook.getChapterListAwait(source, book).getOrThrow()
         if (chapters.size * 2 < toc.linkCount) {
             throw SmartImportException("目录只读到 ${chapters.size} 章，网页上有 ${toc.linkCount} 章")
@@ -616,7 +693,8 @@ object SmartBookImporter {
         source: BookSource,
         tocUrl: String,
         toc: TocResult,
-        meta: BookMeta
+        meta: BookMeta,
+        fullListUrl: String?
     ): Verified {
         val chapterUrlRule = source.ruleToc?.chapterUrl
         val webView = SmartSourceRules.usesWebView(chapterUrlRule)
@@ -628,7 +706,7 @@ object SmartBookImporter {
         // The test must not open a second browser for a site check.
         val quiet = source.copy(loginCheckJs = null)
         val book = newBook(quiet, bookUrl, meta)
-        val chapters = readChapters(quiet, book, toc)
+        val chapters = readChapters(quiet, book, toc, fullListUrl)
         if (SmartPageAnalyzer.isDescending(chapters.map { it.title })) {
             throw SmartImportException("目录的顺序反了")
         }
@@ -651,7 +729,8 @@ object SmartBookImporter {
         useWebView: Boolean,
         novelMetaOnListPage: Boolean,
         orderFrom: BookSource?,
-        pagingFrom: BookSource?
+        pagingFrom: BookSource?,
+        fullListUrl: String?
     ): Verified {
         var reverse = toc.reverse
         var source: BookSource
@@ -660,11 +739,11 @@ object SmartBookImporter {
         var round = 0
         while (true) {
             val spec = SmartSourceRules.build(
-                tocUrl, toc, content, useWebView, reverse, novelMetaOnListPage
+                tocUrl, toc, content, useWebView, reverse, novelMetaOnListPage, fullListUrl
             )
             source = buildSource(sourceKey, origin, spec, orderFrom, pagingFrom)
             book = newBook(source, spec.bookUrl, meta)
-            chapters = readChapters(source, book, toc)
+            chapters = readChapters(source, book, toc, fullListUrl)
             // The server can send the list in another order than the browser shows it.
             if (round++ == 0 && SmartPageAnalyzer.isDescending(chapters.map { it.title })) {
                 reverse = !reverse
@@ -711,7 +790,8 @@ object SmartBookImporter {
                 intro = spec.infoIntro,
                 kind = spec.infoKind,
                 lastChapter = spec.infoLastChapter,
-                coverUrl = spec.infoCoverUrl
+                coverUrl = spec.infoCoverUrl,
+                tocUrl = spec.infoTocUrl
             ),
             ruleToc = TocRule(
                 chapterList = spec.chapterList,

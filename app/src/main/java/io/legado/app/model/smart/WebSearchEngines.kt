@@ -10,6 +10,9 @@ object WebSearchEngines {
     /** Preference key of the engine name that the user picked. */
     const val PREF_KEY = "webSearchEngine"
 
+    /** Preference key: true when a search goes to the web, false when it uses book sources. */
+    const val PREF_DEFAULT = "webSearchDefault"
+
     class Engine(val name: String, val home: String, val search: String)
 
     val all = listOf(

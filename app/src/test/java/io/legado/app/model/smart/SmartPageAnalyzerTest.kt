@@ -569,6 +569,80 @@ class SmartPageAnalyzerTest {
     }
 
     @Test
+    fun `the address of a full chapter list is found in the page script`() {
+        val page = "https://twkan.com/book/84230/index.html"
+        val html = """
+            <html><body>
+            <div id="allchapter"><ul>
+              <li><a href="https://twkan.com/txt/84230/49776737">第1章 亂世</a></li>
+              <li><a href="https://twkan.com/txt/84230/49776738">第2章 老宅</a></li>
+            </ul></div>
+            <a id="loadmore" onclick="LoadMore()">點擊展開全部1053章節目錄</a>
+            <script src="/static/js/chapterlist.js"></script>
+            <script>
+              function LoadMore(){ ${'$'}.ajax({type: 'GET', url: '/ajax_novels/chapterlist/84230.html'}); }
+              function check(){ ${'$'}.ajax({url: '/modules/article/checkbookcase.php?bid=84230'}); }
+              var other = '/ajax_novels/chapterlist/999.html';
+            </script>
+            </body></html>
+        """.trimIndent()
+        val known = setOf(
+            "https://twkan.com/txt/84230/49776737", "https://twkan.com/txt/84230/49776738"
+        )
+        assertEquals(
+            listOf("https://twkan.com/ajax_novels/chapterlist/84230.html"),
+            SmartPageAnalyzer.findFullListLinks(html, page, known, "txt/84230")
+        )
+        // A chapter of the book is not the list of the book.
+        val chapterHtml = "<a href=\"/chapter/84230/5.html\">next</a>"
+        assertTrue(
+            SmartPageAnalyzer.findFullListLinks(
+                chapterHtml, "https://x.com/chapter/84230/", emptySet(), "chapter/84230"
+            ).isEmpty()
+        )
+        // A page with no number in its address has no book number to look for.
+        assertTrue(
+            SmartPageAnalyzer.findFullListLinks(html, "https://twkan.com/", known, null).isEmpty()
+        )
+    }
+
+    @Test
+    fun `the rule of a full chapter list puts the book number into the address`() {
+        val page = "https://twkan.com/book/84230/index.html"
+        val full = "https://twkan.com/ajax_novels/chapterlist/84230.html"
+        assertEquals(
+            "@js:var m=String(baseUrl).split(',{')[0]" +
+                    ".replace(/^[a-z]+:\\/\\/[^\\/]+/i,'').match(/\\d+/g);" +
+                    "(m?m.length:0)>0?'https://twkan.com/ajax_novels/chapterlist/'+m[0]+'.html':''",
+            SmartSourceRules.fullListRule(page, full, false)
+        )
+        // The second number of the page address is the number of the book.
+        val second = SmartSourceRules.fullListRule(
+            "https://x.com/12/84230/", "https://x.com/api/list?id=84230&all=1", false
+        )
+        assertNotNull(second)
+        assertTrue(second!!.contains(">1?'https://x.com/api/list?id='+m[1]+'&all=1'"))
+        // In web view mode the address gets the web view option.
+        val webView = SmartSourceRules.fullListRule(page, full, true)
+        assertNotNull(webView)
+        assertTrue(webView!!.contains("+m[0]+'.html'+\",{"))
+        assertTrue(webView.endsWith("\":''"))
+        // The number of the host is not the number of the book.
+        assertNull(SmartSourceRules.fullListRule("https://www.69shuba.com/book/1/", "https://www.69shuba.com/list/69.html", false))
+        // No number of the page, or a sign that a rule cannot hold.
+        assertNull(SmartSourceRules.fullListRule(page, "https://twkan.com/ajax/list/1.html", false))
+        assertNull(SmartSourceRules.fullListRule(page, "https://twkan.com/list/84230.html?a='b'", false))
+        val spec = SmartSourceRules.build(
+            page,
+            SmartPageAnalyzer.TocResult("ul li a", listOf("a"), listOf("第1章"), false, null),
+            SmartPageAnalyzer.ContentResult("#content", ContentMode.TEXT_NODES, 500, null),
+            useWebView = false,
+            fullListUrl = full
+        )
+        assertEquals(SmartSourceRules.fullListRule(page, full, false), spec.infoTocUrl)
+    }
+
+    @Test
     fun `search engines build an encoded url`() {
         assertEquals("https://www.google.com/", WebSearchEngines.buildUrl(null, "  "))
         assertEquals(

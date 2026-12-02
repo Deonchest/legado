@@ -31,6 +31,17 @@
         app:showAsAction="never" />
 
     <item
+        android:id="@+id/menu_web_search_default"
+        android:checkable="true"
+        android:title="@string/web_search_default"
+        app:showAsAction="never" />
+
+    <item
+        android:id="@+id/menu_source_search"
+        android:title="@string/source_search"
+        app:showAsAction="never" />
+
+    <item
         android:id="@+id/menu_source_manage"
         android:title="@string/book_source_manage"
         app:showAsAction="never" />
