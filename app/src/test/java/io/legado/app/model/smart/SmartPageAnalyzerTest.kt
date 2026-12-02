@@ -329,7 +329,13 @@ class SmartPageAnalyzerTest {
             "https://m.example.org/book/9/index_2.html",
             java.net.URL(java.net.URL("https://m.example.org/book/9/$option"), "index_2.html").toString()
         )
-        assertEquals(listOf(",{\"webView\":true}"), SmartSourceRules.OLD_WEB_VIEW_OPTIONS)
+        assertEquals(",{\"webView\":true}", SmartSourceRules.OLD_WEB_VIEW_OPTIONS.first())
+        assertFalse(SmartSourceRules.OLD_WEB_VIEW_OPTIONS.contains(option))
+        for (old in SmartSourceRules.OLD_WEB_VIEW_OPTIONS) {
+            assertTrue(SmartSourceRules.usesWebView("href##\\z##$old"))
+            assertFalse(SmartSourceRules.usesCurrentWebView("href##\\z##$old"))
+            assertEquals("https://a.b/c", SmartSourceRules.plainUrl("https://a.b/c$old"))
+        }
         assertTrue(SmartSourceRules.usesWebView("href##\\z##,{\"webView\":true}"))
         assertFalse(SmartSourceRules.usesCurrentWebView("href##\\z##,{\"webView\":true}"))
         assertTrue(SmartSourceRules.usesCurrentWebView(spec.chapterUrl))

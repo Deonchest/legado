@@ -48,7 +48,11 @@ object SmartSourceRules {
         ",{$WEB_VIEW_MARK,\"webViewDelayTime\":900,\"webJs\":\"$WAIT_JS\"}"
 
     /** Options of earlier versions. Books and sources with them still exist. */
-    val OLD_WEB_VIEW_OPTIONS = listOf(",{$WEB_VIEW_MARK}")
+    val OLD_WEB_VIEW_OPTIONS = listOf(
+        ",{$WEB_VIEW_MARK}",
+        ",{$WEB_VIEW_MARK,\"webViewDelayTime\":900,\"webJs\":\"/_cf_chl_opt/.test(" +
+                "document.documentElement.outerHTML)?null:document.documentElement.outerHTML\"}"
+    )
 
     /** True when [rule] loads in the hidden web view with the option of this version. */
     fun usesCurrentWebView(rule: String?): Boolean = rule?.contains(WEB_VIEW_OPTION) == true

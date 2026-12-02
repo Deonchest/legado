@@ -100,6 +100,7 @@ object SmartBookImporter {
         var tocWeak = false
         var current: Page? = startPage
         var currentWeak = false
+        var currentGuess = false
         while (current != null) {
             currentCoroutineContext().ensureActive()
             val page: Page = current
@@ -107,7 +108,7 @@ object SmartBookImporter {
             visited.add(cleanUrl(page.requestUrl))
             pages.add(page)
             val found = SmartPageAnalyzer.detectToc(page.doc, page.url)
-            if (found != null && isBetterToc(found, toc, currentWeak)) {
+            if (found != null && isBetterToc(found, toc, currentGuess)) {
                 toc = found
                 tocPage = page
                 tocWeak = currentWeak
@@ -118,12 +119,12 @@ object SmartBookImporter {
             // Links with a text like "目录" come first. A page behind a guess is a guess too.
             val named = SmartPageAnalyzer.findTocLinks(page.doc, page.url, withParentFolder = false)
             for (link in named) {
-                queue.add(Candidate(link, weak = currentWeak))
+                queue.add(Candidate(link, weak = currentWeak, guess = false))
             }
             // The folder above the page is a guess. No link text says that it is the list.
             val parent = SmartPageAnalyzer.parentFolderUrl(page.url)
             if (parent != null && parent !in named) {
-                queue.add(Candidate(parent, weak = true))
+                queue.add(Candidate(parent, weak = true, guess = true))
             }
             current = null
             while (current == null && queueHead < queue.size && loads < MAX_HOPS &&
@@ -132,12 +133,13 @@ object SmartBookImporter {
                 val candidate = queue[queueHead++]
                 if (candidate.url in visited) continue
                 if (NetworkUtils.getSubDomain(candidate.url) != site) continue
-                // With a list in hand, a guess is no help.
-                if (toc != null && candidate.weak) continue
+                // With a list in hand, a guess is no help. A link with a clear text still is.
+                if (toc != null && candidate.guess) continue
                 visited.add(candidate.url)
                 loads++
                 if (toc != null) loadsWithList++
                 currentWeak = candidate.weak
+                currentGuess = candidate.guess
                 current = session.fetch(candidate.url) {
                     SmartPageAnalyzer.detectToc(it.doc, it.url) != null ||
                             SmartPageAnalyzer.detectContent(it.doc, it.url) != null
@@ -149,6 +151,16 @@ object SmartBookImporter {
         var list: TocResult = toc
             ?: throw SmartImportException("没有找到章节目录。请打开这本小说的目录页，再试一次。")
         val folder = SmartPageAnalyzer.chapterFolder(list.chapterUrls)
+        // A short list that starts at a high chapter number is the "latest chapters" block
+        // of a long book. It is not the book.
+        if (list.linkCount < SmartPageAnalyzer.GOOD_TOC_LINKS && list.nextPageKeyword == null) {
+            val firstNumber = list.chapterTitles
+                .mapNotNull { SmartPageAnalyzer.chapterNumber(it) }
+                .minOrNull()
+            if (firstNumber != null && firstNumber > 20 && firstNumber > list.linkCount * 2) {
+                throw SmartImportException("只找到了最新的几章，没有找到完整的目录。请打开这本小说的目录页，再试一次。")
+            }
+        }
         // No link text said that this page is the list of the book. Then the list must hold
         // the start page, or it can be the list of another book. A list on more pages can
         // have the start page on a later page, so the same folder is enough there.
@@ -183,8 +195,12 @@ object SmartBookImporter {
             val forward = SmartPageAnalyzer.findNextPageLink(
                 prevPage.doc, prevPage.url, prevToc.chapterUrls.toSet()
             )
-            if (forward != listPage.url) break
-            if (prevToc.listSelector != list.listSelector) {
+            val comesBack = forward != null && sameAddress(forward, listPage.url)
+            val sameLayout = prevToc.listSelector == list.listSelector
+            // A link can have another form than the address in the browser. A page with the
+            // same list layout and its own "next page" link is a list page too.
+            if (!comesBack && !(sameLayout && prevToc.nextPageKeyword != null)) break
+            if (!sameLayout) {
                 // The same book, but the page has another layout. A book that starts in the
                 // middle is worse than no book.
                 throw SmartImportException("目录的前几页和这一页的样子不同。请翻到目录的第一页，再试一次。")
@@ -351,20 +367,31 @@ object SmartBookImporter {
     /** A link that can lead to the chapter list. */
     private class Candidate(
         val url: String,
-        /** True for the folder above the page. No link text says that it is the list. */
-        val weak: Boolean
+        /** True when the way to this link has a guess in it. */
+        val weak: Boolean,
+        /** True for the folder above a page. No link text says that it is the list. */
+        val guess: Boolean
     )
+
+    /** True for two forms of one address, as "http://www.a.com/b/" and "https://a.com/b". */
+    private fun sameAddress(a: String, b: String): Boolean {
+        return addressKey(a) == addressKey(b)
+    }
+
+    private fun addressKey(url: String): String {
+        return url.substringAfter("://").removePrefix("www.").trimEnd('/').lowercase()
+    }
 
     /**
      * A longer list only wins when it is a list of the same book.
-     * @param weak true when the page of [found] is only a guess
+     * @param guess true when no link text said that the page of [found] is the list
      */
-    private fun isBetterToc(found: TocResult, current: TocResult?, weak: Boolean): Boolean {
+    private fun isBetterToc(found: TocResult, current: TocResult?, guess: Boolean): Boolean {
         if (current == null) return true
         if (found.linkCount <= current.linkCount) return false
         // The first page of a long list does not hold the newest chapters, but all chapters
         // of one book are in one folder.
-        if (!weak && SmartPageAnalyzer.chapterFolder(found.chapterUrls) ==
+        if (!guess && SmartPageAnalyzer.chapterFolder(found.chapterUrls) ==
             SmartPageAnalyzer.chapterFolder(current.chapterUrls)
         ) return true
         val urls = found.chapterUrls.toHashSet()
@@ -378,7 +405,9 @@ object SmartBookImporter {
         pages: List<Page>
     ): ContentResult? {
         val urls = toc.chapterUrls
-        val known = urls.toHashSet()
+        // A "next page" link to the next chapter makes the last chapter walk into the list
+        // page. With a list on one page that is one more page. With more pages it is all.
+        val known: Set<String> = if (toc.nextPageKeyword == null) urls.toHashSet() else emptySet()
         val picks = listOf(urls.size / 2, urls.size / 2 + 1, urls.size / 4, 0)
             .filter { it in urls.indices }
             .distinct()
