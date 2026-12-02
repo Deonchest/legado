@@ -324,8 +324,10 @@ object SmartBookImporter {
         if (verified == null) {
             // A source that other bookshelf books use stays as it is. They can have another
             // page layout, and a new source would break them.
+            // In a change of source the book can stay on its old source: the user can say no,
+            // or change one chapter only. So the old source of the book is in use too.
             val users = appDb.bookDao.all
-                .filter { it.bookUrl != shelfBook?.bookUrl && it.bookUrl != replace?.bookUrl }
+                .filter { replace != null || it.bookUrl != shelfBook?.bookUrl }
                 .map { it.origin }.toSet()
             val overwrite = smartSources.firstOrNull { it.bookSourceUrl !in users }
             val sourceKey = overwrite?.bookSourceUrl
@@ -370,6 +372,10 @@ object SmartBookImporter {
         if (replace != null) {
             // The change-source code of the app saves the book. It also moves the reading
             // position and tells the open reader.
+            // The rule engine fills an empty author from the page. The name and the author
+            // are the key of a bookshelf book, so a new key could delete another book.
+            book.name = replace.name
+            book.author = replace.author
             if (done.sourceChanged) {
                 appDb.bookSourceDao.insert(done.source)
             }
