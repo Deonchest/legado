@@ -21,8 +21,6 @@ import androidx.activity.addCallback
 import androidx.activity.viewModels
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.size
-import androidx.webkit.WebSettingsCompat
-import androidx.webkit.WebViewFeature
 import io.legado.app.R
 import io.legado.app.base.VMBaseActivity
 import io.legado.app.constant.AppConst.imagePathKey
@@ -325,6 +323,9 @@ class WebViewActivity : VMBaseActivity<ActivityWebViewBinding, WebViewModel>() {
             toastOnUi(R.string.smart_add_no_page)
             return
         }
+        // The import needs the cookies that the site gave after the last page load, such as
+        // the pass of a site check.
+        CookieStore.setCookie(url, CookieManager.getInstance().getCookie(url))
         currentWebView.evaluateJavascript("document.documentElement.outerHTML") { raw ->
             if (isFinishing || isDestroyed) return@evaluateJavascript
             val html = kotlin.runCatching {
@@ -397,16 +398,9 @@ class WebViewActivity : VMBaseActivity<ActivityWebViewBinding, WebViewModel>() {
             loadWithOverviewMode = true
             userAgentString = userAgent
         }
-        if (intent.getBooleanExtra("smartSearch", false)) {
-            // The check box of a site check runs in a frame of another site and needs cookies.
-            CookieManager.getInstance().setAcceptThirdPartyCookies(currentWebView, true)
-            // Do not send the package name of this app with every request.
-            if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
-                WebSettingsCompat.setRequestedWithHeaderOriginAllowList(
-                    currentWebView.settings, emptySet()
-                )
-            }
-        }
+        // The check box of a site check runs in a frame of another site and needs cookies.
+        // The web view pool sets this back when the web view goes back to the pool.
+        CookieManager.getInstance().setAcceptThirdPartyCookies(currentWebView, true)
         AppCookieManager.applyToWebView(url)
         currentWebView.setOnLongClickListener {
             val hitTestResult = currentWebView.hitTestResult
@@ -677,7 +671,13 @@ class WebViewActivity : VMBaseActivity<ActivityWebViewBinding, WebViewModel>() {
                 view.evaluateJavascript("!!window._cf_chl_opt") {
                     if (it == "true") {
                         isCloudflareChallenge = true
-                    } else if (isCloudflareChallenge && viewModel.sourceVerificationEnable) {
+                    } else if (viewModel.sourceVerificationEnable &&
+                        (isCloudflareChallenge ||
+                                (viewModel.isSmartVerification && url?.startsWith("http", true) == true))
+                    ) {
+                        // An automatic source opens this browser when its page was blocked.
+                        // When the page shows with no check, there is nothing for the user to
+                        // do, so the browser gives the page back and closes.
                         viewModel.saveVerificationResult(currentWebView) {
                             finish()
                         }

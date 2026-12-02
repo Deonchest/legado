@@ -93,19 +93,41 @@ object SmartBookImporter {
     }
 
     /**
-     * Gives the automatic sources of earlier versions the request header of this version.
-     * Without it they say that they are a desktop browser, and the site check that the user
-     * passed in the in-app browser is not valid for them.
-     * A header that the user wrote stays as it is. Do not call this on the main thread.
+     * Gives the automatic sources of earlier versions the request header and the site check
+     * of this version.
+     * Without the header they say that they are a desktop browser, and the site check that
+     * the user passed in the in-app browser is not valid for them.
+     * A header or a check that the user wrote stays as it is. Each change is one database
+     * statement for one field, so an edit by the user at the same time is not lost.
+     * Do not call this on the main thread.
      */
     fun upgradeSources() {
         kotlin.runCatching {
-            val old = appDb.bookSourceDao.getByGroup(SMART_GROUP)
-                .filter { isSmartSource(it) && it.header.isNullOrBlank() }
-            if (old.isEmpty()) return
-            old.forEach { it.header = SmartSourceRules.HEADER }
-            appDb.bookSourceDao.update(*old.toTypedArray())
+            appDb.bookSourceDao.getByGroup(SMART_GROUP).forEach { source ->
+                if (!isSmartSource(source)) return@forEach
+                if (source.header.isNullOrBlank()) {
+                    appDb.bookSourceDao.fillHeader(source.bookSourceUrl, SmartSourceRules.HEADER)
+                }
+                if (source.loginCheckJs.isNullOrBlank()) {
+                    appDb.bookSourceDao.fillLoginCheckJs(
+                        source.bookSourceUrl,
+                        SmartSourceRules.loginCheck(
+                            SmartSourceRules.usesWebView(source.ruleToc?.chapterUrl)
+                        )
+                    )
+                }
+            }
         }
+    }
+
+    /** Saves a source that the import wrote. */
+    private fun saveSource(source: BookSource) {
+        // The tests of the import ran without this check, so that a blocked page made the
+        // import try its next way and did not open a second browser.
+        source.loginCheckJs = SmartSourceRules.loginCheck(
+            SmartSourceRules.usesWebView(source.ruleToc?.chapterUrl)
+        )
+        appDb.bookSourceDao.insert(source)
     }
 
     /**
@@ -394,7 +416,7 @@ object SmartBookImporter {
             book.name = replace.name
             book.author = replace.author
             if (done.sourceChanged) {
-                appDb.bookSourceDao.insert(done.source)
+                saveSource(done.source)
             }
             return@withContext ImportResult(
                 book, done.chapters.size,
@@ -420,7 +442,7 @@ object SmartBookImporter {
             }
         }
         if (done.sourceChanged) {
-            appDb.bookSourceDao.insert(done.source)
+            saveSource(done.source)
         }
         val oldBook = shelfBook ?: sameName
         if (oldBook != null) {
@@ -605,12 +627,14 @@ object SmartBookImporter {
             throw SmartImportException("这个书源是旧版本生成的")
         }
         val bookUrl = if (webView) tocUrl + SmartSourceRules.WEB_VIEW_OPTION else tocUrl
-        val book = newBook(source, bookUrl, meta)
-        val chapters = readChapters(source, book, toc)
+        // The test must not open a second browser for a site check.
+        val quiet = source.copy(loginCheckJs = null)
+        val book = newBook(quiet, bookUrl, meta)
+        val chapters = readChapters(quiet, book, toc)
         if (SmartPageAnalyzer.isDescending(chapters.map { it.title })) {
             throw SmartImportException("目录的顺序反了")
         }
-        checkContent(source, book, chapters)
+        checkContent(quiet, book, chapters)
         return Verified(source, book, chapters, sourceChanged = false)
     }
 

@@ -146,6 +146,12 @@ object CookieManager {
         val cookieManager = CookieManager.getInstance()
         cookieManager.removeSessionCookies(null)
         cookies.forEach {
+            // The web view has its own copy of the Cloudflare cookies, and it is the newest.
+            // A second copy from the database can be old, and then the site check fails again.
+            val name = it.substringBefore("=").trim()
+            if (name.startsWith("cf_") || name.startsWith("_cf") || name.startsWith("__cf")) {
+                return@forEach
+            }
             cookieManager.setCookie(baseUrl, it)
         }
     }

@@ -63,6 +63,29 @@ object SmartSourceRules {
      */
     const val HEADER = "@js:JSON.stringify({\"User-Agent\":String(java.getWebViewUA())})"
 
+    /**
+     * Start of the check that runs on every page that an automatic source loads.
+     * It finds the Cloudflare check page. For a hidden web view it also finds the error that
+     * comes when the check page did not go away. The hidden web view cannot show the check.
+     */
+    private const val CHECK_IF = "var b=String(result.body());" +
+            "(b.indexOf('_cf_chl_opt')>-1||(result.code()==500&&b.indexOf('js执行超时')>-1))" +
+            "?java.startBrowserAwait(result.url(),'网站验证'"
+
+    /** Shows the site check in the browser, then loads the page again without a web view. */
+    const val LOGIN_CHECK = "$CHECK_IF):result"
+
+    /** Shows the site check in the browser, then uses the page that the browser shows. */
+    const val LOGIN_CHECK_WEB_VIEW = "$CHECK_IF,false):result"
+
+    /**
+     * The check for a source. Without it, a source stops when the pass of the site check
+     * gets old, and the user cannot do the check again.
+     */
+    fun loginCheck(useWebView: Boolean): String {
+        return if (useWebView) LOGIN_CHECK_WEB_VIEW else LOGIN_CHECK
+    }
+
     /** True when [rule] loads in the hidden web view with the option of this version. */
     fun usesCurrentWebView(rule: String?): Boolean = rule?.contains(WEB_VIEW_OPTION) == true
 

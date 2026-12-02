@@ -326,6 +326,11 @@ class SmartPageAnalyzerTest {
         // Every automatic source asks for the real user agent of the web view.
         assertTrue(SmartSourceRules.HEADER.startsWith("@js:"))
         assertTrue(SmartSourceRules.HEADER.contains("\"User-Agent\":String(java.getWebViewUA())"))
+        // A plain source loads the page again after the site check. A web view source uses
+        // the page of the browser.
+        assertTrue(SmartSourceRules.loginCheck(false).endsWith("'网站验证'):result"))
+        assertTrue(SmartSourceRules.loginCheck(true).endsWith("'网站验证',false):result"))
+        assertTrue(SmartSourceRules.loginCheck(true).contains("_cf_chl_opt"))
         // A slash would move the folder of a list page address into the option.
         assertFalse(option.contains("/"))
         assertEquals(
@@ -498,6 +503,7 @@ class SmartPageAnalyzerTest {
     @Test
     fun `human check pages are detected`() {
         assertTrue(SmartPageAnalyzer.isChallengePage("<html><head><title>Just a moment...</title></head></html>"))
+        assertTrue(SmartPageAnalyzer.isChallengePage("error code: 1015"))
         assertTrue(SmartPageAnalyzer.isChallengePage(""))
         assertTrue(SmartPageAnalyzer.isChallengePage(null))
         assertFalse(SmartPageAnalyzer.isChallengePage(catalogTocHtml(10)))

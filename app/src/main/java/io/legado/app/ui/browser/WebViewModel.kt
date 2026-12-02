@@ -25,6 +25,7 @@ import io.legado.app.utils.toastOnUi
 import org.apache.commons.text.StringEscapeUtils
 import java.util.Date
 import io.legado.app.data.entities.BaseSource
+import io.legado.app.data.entities.BookSource
 import io.legado.app.help.webView.WebJsExtensions.Companion.JS_INJECTION2
 import io.legado.app.help.coroutine.Coroutine
 import io.legado.app.model.smart.SmartBookImporter
@@ -37,6 +38,11 @@ class WebViewModel(application: Application) : BaseViewModel(application) {
     var localHtml: Boolean = false
     val headerMap: HashMap<String, String> = hashMapOf()
     var sourceVerificationEnable: Boolean = false
+
+    /** True when this browser shows a site check for an automatic source. */
+    val isSmartVerification: Boolean
+        get() = sourceVerificationEnable &&
+                (source as? BookSource)?.let { SmartBookImporter.isSmartSource(it) } == true
     var refetchAfterSuccess: Boolean = true
     var verificationResultKey: String? = null
     var sourceName: String = ""
