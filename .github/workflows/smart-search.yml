@@ -1,8 +1,9 @@
 name: Smart Web Search Build
 
 # Builds a test APK for the "web search" feature branch of this fork.
-# The APK is a debug build. Its package name ends with ".debug", so it installs next to the
-# normal app and does not replace it.
+# The APK is the upstream "coexist" release build. Its package name ends with ".releaseA",
+# so it installs next to the normal app and does not replace it.
+# A debug build is not possible: htmlunit-core-js only dexes with R8 at minSdk 23.
 
 on:
   push:
@@ -62,12 +63,18 @@ jobs:
             app/build/test-results/testAppDebugUnitTest/*.xml
             app/build/reports/tests/testAppDebugUnitTest/
 
-      - name: Build Debug APK
-        run: ./gradlew :app:assembleAppDebug -ParmOnly=true --build-cache --warning-mode all
+      - name: Build Coexist Release APK
+        run: |
+          # Same package rename as the upstream "releaseA" test build.
+          sed -i "s/'.release'/'.releaseA'/" "$GITHUB_WORKSPACE/app/build.gradle"
+          if [ -f "$GITHUB_WORKSPACE/app/google-services.json" ]; then
+            sed -i 's/.release/.releaseA/' "$GITHUB_WORKSPACE/app/google-services.json"
+          fi
+          ./gradlew :app:assembleRelease -ParmOnly=true --build-cache --warning-mode all
 
       - name: Upload APK
         uses: actions/upload-artifact@v7
         with:
-          name: legado-smart-search-debug-apk
+          name: legado-smart-search-apk
           if-no-files-found: error
-          path: app/build/outputs/apk/app/debug/*.apk
+          path: app/build/outputs/apk/app/release/*.apk
