@@ -30,6 +30,7 @@ import io.legado.app.help.webView.WebJsExtensions.Companion.JS_INJECTION2
 import io.legado.app.help.coroutine.Coroutine
 import io.legado.app.model.smart.SmartBookImporter
 import io.legado.app.model.smart.SmartSiteCheck
+import io.legado.app.model.smart.SmartSourceRules
 
 class WebViewModel(application: Application) : BaseViewModel(application) {
     var source: BaseSource? = null
@@ -44,7 +45,11 @@ class WebViewModel(application: Application) : BaseViewModel(application) {
     val isSmartVerification: Boolean
         get() = sourceVerificationEnable &&
                 intent?.getStringExtra("title") == SmartSiteCheck.TITLE &&
-                (source as? BookSource)?.let { SmartBookImporter.isSmartSource(it) } == true
+                (source as? BookSource)?.let {
+                    // A script of the user or of an earlier build wants the page as its result.
+                    SmartBookImporter.isSmartSource(it) &&
+                            it.loginCheckJs == SmartSourceRules.LOGIN_CHECK
+                } == true
     var refetchAfterSuccess: Boolean = true
     var verificationResultKey: String? = null
     var sourceName: String = ""

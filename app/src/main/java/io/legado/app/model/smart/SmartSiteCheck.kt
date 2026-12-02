@@ -7,9 +7,16 @@ import io.legado.app.help.http.StrResponse
 import io.legado.app.help.source.SourceVerificationHelp
 import io.legado.app.model.analyzeRule.AnalyzeUrl
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.Collections
 import java.util.WeakHashMap
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.CoroutineContext
 
 /**
@@ -27,40 +34,65 @@ object SmartSiteCheck {
     /** What that browser gives back. The source loads its page again by itself. */
     const val DONE = "smart-site-check-done"
 
+    /** The longest time that a request waits for the user. */
+    private const val MAX_WAIT = 3 * 60 * 1000L
+
+    /** A pass is good for a much longer time than this. */
+    private const val PASS_TIME = 10 * 60 * 1000L
+
     /** The requests that did the check one time. A request does it one time only. */
     private val checked = Collections.newSetFromMap(
         Collections.synchronizedMap(WeakHashMap<AnalyzeUrl, Boolean>())
     )
 
+    /** Host of a site, and the time when its check ended well. */
+    private val lastPass = ConcurrentHashMap<String, Long>()
+
+    private val timerScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+
     /**
-     * @param java the request that got [result]
+     * @param js the request that got [result]
      * @param canOpenUi false when the user does not let sources open screens
      * @return the page after the check, or [result] when the check was not possible
      */
     fun run(
-        java: JsExtensions,
+        js: JsExtensions,
         result: StrResponse,
         context: CoroutineContext,
         canOpenUi: () -> Boolean
     ): StrResponse {
-        val analyzeUrl = java as? AnalyzeUrl ?: return result
-        val source = java.getSource() as? BookSource ?: return result
+        val analyzeUrl = js as? AnalyzeUrl ?: return result
+        val source = js.getSource() as? BookSource ?: return result
         val webView = SmartSourceRules.usesWebView(source.ruleToc?.chapterUrl)
         if (!SmartSourceRules.isBlockedResponse(result.code(), result.body(), webView)) {
             return result
         }
-        // A download or a refresh can run when no screen of the app shows. Android does not
-        // open a browser then, and the request would wait for a check that nobody can do.
-        if (!isAppVisible() || !canOpenUi()) return result
         if (!checked.add(analyzeUrl)) return result
         return try {
             val url = result.url()
-            // All requests to one site that wait at the same time share one browser.
-            SourceVerificationHelp.getVerificationResult(
-                source, url, TITLE, true, true, null, context
-            )
-            var again = analyzeUrl.getStrResponse()
-            if (!webView && SmartSourceRules.isBlockedResponse(again.code(), again.body(), false)) {
+            val host = url.toHttpUrlOrNull()?.host
+            // A request that started before the end of a check comes here after it. A site
+            // that lets the browser in but not a plain request comes here each time. A new
+            // browser has nothing to show for them.
+            val passed = host?.let { lastPass[it] }
+            val recent = passed != null && System.currentTimeMillis() - passed < PASS_TIME
+            if (!recent) {
+                // A download or a refresh can run when no screen of the app shows. Android
+                // does not open a browser then, and nobody can do the check.
+                if (!isAppVisible() || !canOpenUi()) return result
+                showCheck(source, url, context)
+                if (host != null) lastPass[host] = System.currentTimeMillis()
+            }
+            var again: StrResponse? = null
+            if (webView || !recent) {
+                // The request has the cookies from before the check. Use the new ones.
+                analyzeUrl.headerMap.remove("Cookie")
+                analyzeUrl.headerMap.remove("cookie")
+                again = analyzeUrl.getStrResponse()
+            }
+            if (!webView && (again == null ||
+                        SmartSourceRules.isBlockedResponse(again.code(), again.body(), false))
+            ) {
                 // The site lets the browser in but not a plain request. Use the hidden web
                 // view for this page.
                 again = AnalyzeUrl(
@@ -69,11 +101,35 @@ object SmartSiteCheck {
                     coroutineContext = context
                 ).getStrResponse()
             }
-            again
+            again ?: result
         } catch (e: Throwable) {
-            // A timeout of the hidden web view is a cancellation in name only.
-            if (e is CancellationException && e !is TimeoutCancellationException) throw e
+            // The time limit of the check and the timeout of the hidden web view are
+            // cancellations in name only. The request itself goes on and gets its old result.
+            if (e is CancellationException && context[Job]?.isActive == false) throw e
             result
+        }
+    }
+
+    /**
+     * Shows the check in the browser and waits for its end. All requests to one site that
+     * wait at the same time share one browser.
+     * Throws when the user closed the browser before the end, or after [MAX_WAIT].
+     */
+    private fun showCheck(source: BookSource, url: String, context: CoroutineContext) {
+        // The wait has no end of its own. The browser can go away with no result, for
+        // example when Android does not open it.
+        val limit = Job(context[Job])
+        val timer = timerScope.launch {
+            delay(MAX_WAIT)
+            limit.cancel()
+        }
+        try {
+            SourceVerificationHelp.getVerificationResult(
+                source, url, TITLE, true, true, null, context + limit
+            )
+        } finally {
+            timer.cancel()
+            limit.cancel()
         }
     }
 

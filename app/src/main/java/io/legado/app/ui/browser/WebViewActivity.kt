@@ -471,6 +471,32 @@ class WebViewActivity : VMBaseActivity<ActivityWebViewBinding, WebViewModel>() {
         finished.await(5, SECONDS)
     }
 
+    /**
+     * Closes the browser of a site check when the page stays without a check for a short
+     * time. A site can send a page that goes to the check by script.
+     */
+    private fun closeAfterSmartCheck() {
+        val webView = currentWebView
+        webView.postDelayed({
+            if (smartCheckDone || isFinishing || isDestroyed || webView !== currentWebView) {
+                return@postDelayed
+            }
+            webView.evaluateJavascript("!!window._cf_chl_opt") {
+                if (it == "true") {
+                    isCloudflareChallenge = true
+                } else if (!smartCheckDone && !isFinishing && !isDestroyed) {
+                    smartCheckDone = true
+                    webView.url?.let { pageUrl ->
+                        CookieStore.setCookie(pageUrl, CookieManager.getInstance().getCookie(pageUrl))
+                    }
+                    viewModel.saveVerificationResult(webView) {
+                        finish()
+                    }
+                }
+            }
+        }, 1000)
+    }
+
     private fun close() {
         if (!isCloudflareChallenge) {
             if (viewModel.sourceVerificationEnable) {
@@ -677,10 +703,7 @@ class WebViewActivity : VMBaseActivity<ActivityWebViewBinding, WebViewModel>() {
                         // When a page shows with no check, there is nothing more for the user
                         // to do, so the browser closes. The source then loads its page again.
                         if (!smartCheckDone && url?.startsWith("http", true) == true) {
-                            smartCheckDone = true
-                            viewModel.saveVerificationResult(currentWebView) {
-                                finish()
-                            }
+                            closeAfterSmartCheck()
                         }
                     } else if (isCloudflareChallenge && viewModel.sourceVerificationEnable) {
                         viewModel.saveVerificationResult(currentWebView) {
