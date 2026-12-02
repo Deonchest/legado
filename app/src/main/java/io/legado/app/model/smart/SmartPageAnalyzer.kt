@@ -93,9 +93,18 @@ object SmartPageAnalyzer {
 
     private val nextPageKeywords = listOf("下一页", "下一頁", "下页", "下頁")
     private val prevPageKeywords = listOf("上一页", "上一頁", "上页", "上頁")
+    private val firstPartRegex = Regex("^(.*[_-])1$")
+
+    /** The address without the query, the fragment and the file ending. */
+    private fun urlStem(url: String): String {
+        val path = url.substringBefore('#').substringBefore('?').trimEnd('/')
+        val slash = path.lastIndexOf('/')
+        val dot = path.lastIndexOf('.')
+        return if (dot > slash) path.substring(0, dot) else path
+    }
 
     /** The rule engine must drop script links too, so the selector ends with this. */
-    private const val LINK_FILTER = "[href]:not([href^=javascript])"
+    private const val LINK_FILTER = "[href]:not([href^=javascript]):not([href^=#])"
     private val nextPageEnglish = Regex("^next(\\s+page)?\\s*[>»›→]*$", RegexOption.IGNORE_CASE)
 
     /** Link texts that lead to the full chapter list, strongest first. */
@@ -241,9 +250,45 @@ object SmartPageAnalyzer {
             selector = uniqueSelector(doc, element),
             mode = if (bestOwn >= bestParagraphs) ContentMode.TEXT_NODES else ContentMode.PARAGRAPHS,
             textLength = total,
-            nextPageKeyword = findPageLink(doc, pageUrl, emptySet(), nextPageKeywords, true)?.first
+            nextPageKeyword = findPageLink(doc, pageUrl, emptySet(), nextPageKeywords, false)
+                ?.takeIf { isNextPartUrl(pageUrl, it.second) }
+                ?.first
         )
     }
+
+    /**
+     * True when [nextUrl] is a later part of the chapter at [pageUrl], and not another chapter.
+     * "5.html" then "5_2.html" is a part. "5.html" then "6.html" is another chapter.
+     */
+    fun isNextPartUrl(pageUrl: String, nextUrl: String): Boolean {
+        val current = urlStem(pageUrl)
+        val next = urlStem(nextUrl)
+        if (next == current) {
+            // Only the query is different, as in "?page=2".
+            return stripFragment(nextUrl) != stripFragment(pageUrl)
+        }
+        if (next.startsWith(current)) {
+            return !next[current.length].isLetterOrDigit()
+        }
+        // "5_1.html" then "5_2.html"
+        val first = firstPartRegex.find(current) ?: return false
+        return next == first.groupValues[1] + "2"
+    }
+
+    /** The folder that holds most of [urls], without the host. Null for an empty list. */
+    fun chapterFolder(urls: List<String>): String? {
+        return urls.groupingBy { folderPath(it) }.eachCount().maxByOrNull { it.value }?.key
+    }
+
+    /** The folder of [url], without the scheme and the host. */
+    fun folderPath(url: String): String {
+        return url.substringBefore('#').substringBefore('?')
+            .substringAfter("://").substringAfter('/', "")
+            .substringBeforeLast('/', "")
+    }
+
+    /** The address one folder above [pageUrl]. Null at the top of the site. */
+    fun parentFolderUrl(pageUrl: String): String? = parentFolder(pageUrl)
 
     /** Returns the "previous page" link of a chapter list that has more than one page. */
     fun findPrevPageLink(doc: Document, pageUrl: String, chapterUrls: Set<String>): String? {
@@ -297,7 +342,8 @@ object SmartPageAnalyzer {
      * chapter list or a details page, because the h1 of a chapter page is the chapter title.
      */
     fun extractMeta(doc: Document, pageUrl: String, headingFallback: Boolean): BookMeta {
-        var name = cleanBookName(metaContent(doc, "og:novel:book_name"))
+        var name = metaContent(doc, "og:novel:book_name").trim()
+        if (name.length > 60) name = ""
         if (name.isBlank() && metaContent(doc, "og:type").equals("novel", true)) {
             name = cleanBookName(metaContent(doc, "og:title"))
         }

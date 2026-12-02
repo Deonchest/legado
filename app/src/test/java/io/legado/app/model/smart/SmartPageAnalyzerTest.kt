@@ -114,7 +114,7 @@ class SmartPageAnalyzerTest {
     fun `chapter list in an id container gets a short exact selector`() {
         val html = catalogTocHtml()
         val toc = SmartPageAnalyzer.detectToc(SmartPageAnalyzer.parse(html), catalogTocUrl)!!
-        assertEquals("#catalog>ul>li>a[href]:not([href^=javascript])", toc.listSelector)
+        assertEquals("#catalog>ul>li>a[href]:not([href^=javascript]):not([href^=#])", toc.listSelector)
         assertEquals(727, toc.linkCount)
         assertEquals("https://www.example.com/txt/87501/39816205", toc.chapterUrls.first())
         assertEquals("第727章 标题727", toc.chapterTitles.last())
@@ -237,7 +237,7 @@ class SmartPageAnalyzerTest {
     fun `definition list layout with a latest chapters block`() {
         val doc = SmartPageAnalyzer.parse(dlTocHtml())
         val toc = SmartPageAnalyzer.detectToc(doc, dlTocUrl)!!
-        assertEquals("#list>dl>dd>a[href]:not([href^=javascript])", toc.listSelector)
+        assertEquals("#list>dl>dd>a[href]:not([href^=javascript]):not([href^=#])", toc.listSelector)
         assertEquals(60, toc.linkCount)
         // The latest chapters block comes first on the page. The list must still start at 1.
         assertEquals("https://www.biquge.example/12_12345/1001.html", toc.chapterUrls.first())
@@ -284,7 +284,7 @@ class SmartPageAnalyzerTest {
         """.trimIndent()
         val url = "https://m.example.org/book/9/index_2.html"
         val toc = SmartPageAnalyzer.detectToc(SmartPageAnalyzer.parse(html), url)!!
-        assertEquals("ul.chapter>li>a[href]:not([href^=javascript])", toc.listSelector)
+        assertEquals("ul.chapter>li>a[href]:not([href^=javascript]):not([href^=#])", toc.listSelector)
         assertEquals(20, toc.linkCount)
         assertEquals(
             "https://m.example.org/book/9/index_1.html",
@@ -297,7 +297,7 @@ class SmartPageAnalyzerTest {
 
         val content = SmartPageAnalyzer.ContentResult("#nr", ContentMode.TEXT_NODES, 500, "下一页")
         val spec = SmartSourceRules.build(url, toc, content, useWebView = false)
-        assertEquals("-@css:ul.chapter>li>a[href]:not([href^=javascript])", spec.chapterList)
+        assertEquals("-@css:ul.chapter>li>a[href]:not([href^=javascript]):not([href^=#])", spec.chapterList)
         assertEquals("text.下一页@href", spec.nextTocUrl)
         assertEquals("text.下一页@href", spec.nextContentUrl)
         assertEquals(listOf("/book/9/index_3.html"), AnalyzeByJSoup(html).getStringList(spec.nextTocUrl!!))
@@ -308,9 +308,18 @@ class SmartPageAnalyzerTest {
         val toc = SmartPageAnalyzer.detectToc(SmartPageAnalyzer.parse(catalogTocHtml(40)), catalogTocUrl)!!
         val content = SmartPageAnalyzer.ContentResult("div.txtnav", ContentMode.TEXT_NODES, 500, "下一页")
         val spec = SmartSourceRules.build(catalogTocUrl, toc, content, useWebView = true)
-        assertEquals("https://www.example.com/book/87501/,{\"webView\":true}", spec.bookUrl)
-        assertEquals("href##\\z##,{\"webView\":true}", spec.chapterUrl)
-        assertEquals("text.下一页@href##\\z##,{\"webView\":true}", spec.nextContentUrl)
+        val option = SmartSourceRules.WEB_VIEW_OPTION
+        assertTrue(option.startsWith(",{\"webView\":true,"))
+        // The option goes through a regex replace and through the rule splitter.
+        assertFalse(option.contains("$"))
+        assertFalse(option.contains("\\"))
+        assertFalse(option.contains("##"))
+        assertFalse(option.contains("&&"))
+        assertFalse(option.contains("||"))
+        assertFalse(option.contains("@"))
+        assertEquals("https://www.example.com/book/87501/$option", spec.bookUrl)
+        assertEquals("href##\\z##$option", spec.chapterUrl)
+        assertEquals("text.下一页@href##\\z##$option", spec.nextContentUrl)
         assertTrue(SmartSourceRules.usesWebView(spec.chapterUrl))
         assertFalse(SmartSourceRules.usesWebView("href"))
         // The paging rule of an older source moves to the mode of the new source.
@@ -319,19 +328,66 @@ class SmartPageAnalyzerTest {
         assertNull(SmartSourceRules.convertPageRule(null, true))
         assertEquals("https://www.example.com/book/87501/", SmartSourceRules.plainUrl(spec.bookUrl))
         // The rule engine adds the tail with this regex replace.
-        assertEquals(
-            "https://a.b/c,{\"webView\":true}",
-            "https://a.b/c".replace(Regex("\\z"), ",{\"webView\":true}")
+        assertEquals("https://a.b/c$option", "https://a.b/c".replace(Regex("\\z"), option))
+        assertEquals("https://a.b/c\n$option", "https://a.b/c\n".replace(Regex("\\z"), option))
+    }
+
+    @Test
+    fun `a next page link must stay in the same chapter`() {
+        val base = "https://www.example.com/b/1"
+        assertTrue(SmartPageAnalyzer.isNextPartUrl("$base/5.html", "$base/5_2.html"))
+        assertTrue(SmartPageAnalyzer.isNextPartUrl("$base/5", "$base/5/2"))
+        assertTrue(SmartPageAnalyzer.isNextPartUrl("$base/5_1.html", "$base/5_2.html"))
+        assertTrue(SmartPageAnalyzer.isNextPartUrl("$base/5.html", "$base/5.html?page=2"))
+        assertFalse(SmartPageAnalyzer.isNextPartUrl("$base/5.html", "$base/6.html"))
+        assertFalse(SmartPageAnalyzer.isNextPartUrl("$base/5.html", "$base/50.html"))
+        assertFalse(SmartPageAnalyzer.isNextPartUrl("$base/5.html", "$base/5.html"))
+        assertFalse(SmartPageAnalyzer.isNextPartUrl("$base/5.html", "https://www.example.com/read/6"))
+
+        val text = (1..12).joinToString("") { "$longLine<br><br>" }
+        fun page(next: String) = SmartPageAnalyzer.parse(
+            "<html><body><div id=\"nr\">$text</div><a href=\"$next\">下一页</a></body></html>"
         )
         assertEquals(
-            "https://a.b/c\n,{\"webView\":true}",
-            "https://a.b/c\n".replace(Regex("\\z"), ",{\"webView\":true}")
+            "下一页",
+            SmartPageAnalyzer.detectContent(page("/b/1/5_2.html"), "$base/5.html")!!.nextPageKeyword
         )
+        // This link goes to the next chapter, so the chapter has one page only.
+        assertNull(SmartPageAnalyzer.detectContent(page("/b/1/6.html"), "$base/5.html")!!.nextPageKeyword)
+    }
+
+    @Test
+    fun `the chapter folder has no host`() {
+        assertEquals(
+            "txt/87501",
+            SmartPageAnalyzer.chapterFolder(
+                listOf(
+                    "https://www.example.com/txt/87501/1",
+                    "https://m.example.com/txt/87501/2?x=1",
+                    "https://www.example.com/other/3"
+                )
+            )
+        )
+        assertEquals("", SmartPageAnalyzer.folderPath("https://www.example.com/123.html"))
+        assertNull(SmartPageAnalyzer.chapterFolder(emptyList()))
+        assertEquals("https://www.example.com/b/", SmartPageAnalyzer.parentFolderUrl("https://www.example.com/b/1/"))
+        assertNull(SmartPageAnalyzer.parentFolderUrl("https://www.example.com/"))
+    }
+
+    @Test
+    fun `the name in the novel tag stays as it is`() {
+        val html = """
+            <html><head><meta property="og:novel:book_name" content="重生之我写小说">
+            <meta property="og:novel:author" content="某作者"></head><body></body></html>
+        """.trimIndent()
+        val meta = SmartPageAnalyzer.extractMeta(SmartPageAnalyzer.parse(html), "https://www.example.com/b/5/", false)
+        assertEquals("重生之我写小说", meta.name)
     }
 
     @Test
     fun `script links stay out of the chapter list in the rule engine`() {
         val items = (1..8).joinToString("") { """<li><a href="/b/1/$it.html">第${it}章 名字</a></li>""" } +
+                """<li><a href="#">第二卷 名字</a></li>""" +
                 """<li><a href="javascript:vip(9)">第9章 名字</a></li>"""
         val html = "<html><body><ul id=\"chapters\">$items</ul></body></html>"
         val toc = SmartPageAnalyzer.detectToc(SmartPageAnalyzer.parse(html), "https://www.example.com/b/1/")!!

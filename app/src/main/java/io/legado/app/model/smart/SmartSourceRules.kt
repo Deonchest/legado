@@ -29,8 +29,21 @@ data class SmartSourceSpec(
 
 object SmartSourceRules {
 
+    /**
+     * Script for the hidden web view. It gives no result while the page is the "checking your
+     * browser" page of Cloudflare, so the web view waits until the real page is there.
+     * The text must not have a dollar sign, a backslash, a double quote or two number signs,
+     * because it goes through a regex replace and through the rule splitter.
+     */
+    private const val WAIT_JS = "/_cf_chl_opt/.test(document.documentElement.outerHTML)" +
+            "?null:document.documentElement.outerHTML"
+
+    /** The mark of a URL or a rule that loads in the hidden web view. */
+    private const val WEB_VIEW_MARK = "\"webView\":true"
+
     /** URL option that tells the rule engine to load the page in the hidden web view. */
-    const val WEB_VIEW_OPTION = ",{\"webView\":true}"
+    const val WEB_VIEW_OPTION =
+        ",{$WEB_VIEW_MARK,\"webViewDelayTime\":900,\"webJs\":\"$WAIT_JS\"}"
 
     /**
      * Rule tail that adds [WEB_VIEW_OPTION] to the end of every URL a rule returns.
@@ -77,7 +90,7 @@ object SmartSourceRules {
     fun urlTail(useWebView: Boolean): String = if (useWebView) WEB_VIEW_RULE_TAIL else ""
 
     /** True when [rule] sends its URLs to the hidden web view. */
-    fun usesWebView(rule: String?): Boolean = rule?.contains(WEB_VIEW_OPTION) == true
+    fun usesWebView(rule: String?): Boolean = rule?.contains(WEB_VIEW_MARK) == true
 
     /**
      * Moves a paging rule of an older source to the web view mode of a new source.

@@ -37,10 +37,13 @@ object SmartBookImporter {
     const val SMART_GROUP = "智能识别"
 
     /** Most pages to open while looking for the chapter list. */
-    private const val MAX_HOPS = 4
+    private const val MAX_HOPS = 6
 
     /** Most pages to go back to reach the first page of a chapter list. */
     private const val MAX_BACK_PAGES = 30
+
+    /** A site can have more than one page layout. Each layout gets its own source. */
+    private val KEY_TAILS = listOf("", "#smart", "#smart2", "#smart3")
 
     class ImportResult(
         val book: Book,
@@ -70,57 +73,83 @@ object SmartBookImporter {
         val startUrl = cleanUrl(pageUrl)
         val startOrigin = NetworkUtils.getBaseUrl(startUrl)
             ?: throw SmartImportException("这不是一个网页地址：$pageUrl")
-        val site = NetworkUtils.getSubDomain(startUrl)
-        val session = Session(startOrigin)
+        val browserPage = pageHtml?.let { Page(startUrl, it) }?.takeIf { !it.isBlocked() }
+        // With a page from the browser, the site is the site of that page. Without it, the
+        // site is where the address leads to.
+        val session = Session(
+            startOrigin,
+            if (browserPage != null) NetworkUtils.getSubDomain(startUrl) else null
+        )
+        val startPage = browserPage
+            ?: session.fetch(startUrl) { true }
+            ?: throw SmartImportException("打不开这个网页。请在浏览器里等网页显示完，再试一次。")
+        val site = session.site ?: NetworkUtils.getSubDomain(startPage.url)
 
         // Step 1: find the page with the chapter list. Stay on the site of the start page.
-        var current: Page? = pageHtml
-            ?.let { Page(startUrl, it) }
-            ?.takeIf { !it.isBlocked() }
-            ?: session.fetch(startUrl) { true }
-        current ?: throw SmartImportException("打不开这个网页。请在浏览器里等网页显示完，再试一次。")
         val visited = HashSet<String>()
         val pages = ArrayList<Page>()
+        val queue = ArrayList<Candidate>()
+        var queueHead = 0
+        var loads = 0
         var tocPage: Page? = null
         var toc: TocResult? = null
-        var hops = 0
-        while (current != null && hops++ < MAX_HOPS) {
+        var tocWeak = false
+        var current: Page? = startPage
+        var currentWeak = false
+        while (current != null) {
             currentCoroutineContext().ensureActive()
-            val page = current
+            val page: Page = current
             visited.add(page.url)
             visited.add(cleanUrl(page.requestUrl))
             pages.add(page)
             val found = SmartPageAnalyzer.detectToc(page.doc, page.url)
-            if (found != null && isBetterToc(found, toc)) {
+            if (found != null && isBetterToc(found, toc, currentWeak)) {
                 toc = found
                 tocPage = page
+                tocWeak = currentWeak
+                if (found.linkCount >= SmartPageAnalyzer.GOOD_TOC_LINKS ||
+                    found.nextPageKeyword != null
+                ) break
             }
-            if (found != null &&
-                (found.linkCount >= SmartPageAnalyzer.GOOD_TOC_LINKS || found.nextPageKeyword != null)
-            ) break
-            // With a list in hand, only a link that says "full list" can lead to a better one.
-            val next = SmartPageAnalyzer.findTocLinks(page.doc, page.url, strongOnly = toc != null)
-                .firstOrNull { it !in visited && NetworkUtils.getSubDomain(it) == site }
-                ?: break
-            visited.add(next)
-            current = session.fetch(next) {
-                SmartPageAnalyzer.detectToc(it.doc, it.url) != null ||
-                        SmartPageAnalyzer.detectContent(it.doc, it.url) != null
+            val parent = SmartPageAnalyzer.parentFolderUrl(page.url)
+            for (link in SmartPageAnalyzer.findTocLinks(page.doc, page.url)) {
+                // A page behind a guess is a guess too.
+                queue.add(Candidate(link, weak = currentWeak || link == parent))
+            }
+            current = null
+            while (current == null && queueHead < queue.size && loads < MAX_HOPS) {
+                val candidate = queue[queueHead++]
+                if (candidate.url in visited) continue
+                if (NetworkUtils.getSubDomain(candidate.url) != site) continue
+                visited.add(candidate.url)
+                loads++
+                currentWeak = candidate.weak
+                current = session.fetch(candidate.url) {
+                    SmartPageAnalyzer.detectToc(it.doc, it.url) != null ||
+                            SmartPageAnalyzer.detectContent(it.doc, it.url) != null
+                }
             }
         }
-        var finalTocPage = tocPage
-        var finalToc = toc
-        if (finalTocPage == null || finalToc == null) {
-            throw SmartImportException("没有找到章节目录。请打开这本小说的目录页，再试一次。")
+        var listPage: Page = tocPage
+            ?: throw SmartImportException("没有找到章节目录。请打开这本小说的目录页，再试一次。")
+        var list: TocResult = toc
+            ?: throw SmartImportException("没有找到章节目录。请打开这本小说的目录页，再试一次。")
+        val folder = SmartPageAnalyzer.chapterFolder(list.chapterUrls)
+        // No link text said that this page is the list of the book. Then the list must hold
+        // the start page, or it can be the list of another book.
+        if (tocWeak && listPage !== startPage && startPage.url !in list.chapterUrls &&
+            SmartPageAnalyzer.folderPath(startPage.url) != folder
+        ) {
+            throw SmartImportException("没有找到这本小说的目录。请打开这本小说的目录页，再试一次。")
         }
 
         // Step 1b: a list with more pages must start at its first page.
-        val backVisited = hashSetOf(finalTocPage.url)
+        val backVisited = hashSetOf(listPage.url)
         var back = 0
         while (true) {
             currentCoroutineContext().ensureActive()
             val prevUrl = SmartPageAnalyzer.findPrevPageLink(
-                finalTocPage!!.doc, finalTocPage.url, finalToc!!.chapterUrls.toSet()
+                listPage.doc, listPage.url, list.chapterUrls.toSet()
             ) ?: break
             if (!backVisited.add(prevUrl) || NetworkUtils.getSubDomain(prevUrl) != site) break
             if (back++ >= MAX_BACK_PAGES) {
@@ -128,20 +157,33 @@ object SmartBookImporter {
             }
             val prevPage = session.fetch(prevUrl) {
                 SmartPageAnalyzer.detectToc(it.doc, it.url) != null
-            } ?: break
+            } ?: throw SmartImportException("打不开目录的上一页。请翻到目录的第一页，再试一次。")
+            // No list of this book on that page, so the link was not a page of the list.
             val prevToc = SmartPageAnalyzer.detectToc(prevPage.doc, prevPage.url) ?: break
-            if (prevToc.listSelector != finalToc.listSelector) break
-            finalTocPage = prevPage
-            finalToc = prevToc
+            if (SmartPageAnalyzer.chapterFolder(prevToc.chapterUrls) != folder) break
+            if (prevToc.listSelector != list.listSelector) {
+                // The same book, but the page has another layout. A book that starts in the
+                // middle is worse than no book.
+                throw SmartImportException("目录的前几页和这一页的样子不同。请翻到目录的第一页，再试一次。")
+            }
+            listPage = prevPage
+            list = prevToc
         }
-        val tocFirstPage: Page = finalTocPage!!
-        val tocResult: TocResult = finalToc!!
+        val tocFirstPage: Page = listPage
+        val tocResult: TocResult = list
         val tocUrl = tocFirstPage.url
         val origin = NetworkUtils.getBaseUrl(tocUrl)
             ?: throw SmartImportException("这不是一个网页地址：$tocUrl")
-        (appDb.bookDao.getBook(tocUrl)
-            ?: appDb.bookDao.getBook(tocUrl + SmartSourceRules.WEB_VIEW_OPTION))?.let {
-            return@withContext existing(it, groupId)
+        val shelfBook = appDb.bookDao.getBook(tocUrl)
+            ?: appDb.bookDao.getBook(tocUrl + SmartSourceRules.WEB_VIEW_OPTION)
+        if (shelfBook != null) {
+            val itsSource = appDb.bookSourceDao.getBookSource(shelfBook.origin)
+            if (shelfBook.isLocal || (itsSource != null && !isSmartSource(itsSource))) {
+                // A hand-written source reads this book. Do not touch it.
+                return@withContext existing(shelfBook, groupId)
+            }
+            // The book reads from an automatic source. Go on, so a tap on the button repairs
+            // the book after the site changed.
         }
 
         // Step 2: open one chapter and find the text block.
@@ -149,48 +191,79 @@ object SmartBookImporter {
             ?: throw SmartImportException("找到了目录，但是没有找到正文。这个网站可能把正文做成了图片，或者需要登录。")
 
         // Step 3: collect the book name, the author and the cover.
-        val meta = collectMeta(session, pages, tocFirstPage, site)
+        var meta = collectMeta(session, pages, tocFirstPage, site)
+        if (shelfBook != null) {
+            // The name and the author are the key of a bookshelf book. Keep them.
+            meta = meta.copy(name = shelfBook.name, author = shelfBook.author)
+        }
         if (meta.name.isBlank()) {
             throw SmartImportException("没有找到书名。请打开这本小说的目录页，再试一次。")
         }
 
         // Step 4: get a book source that works. Test it with the real rule engine.
-        val handWritten = appDb.bookSourceDao.getBookSource(origin)
-        val sourceKey = if (handWritten == null || isSmartSource(handWritten)) {
-            origin
-        } else {
-            "$origin#smart"
+        val smartSources = ArrayList<BookSource>()
+        var freeKey: String? = null
+        for (tail in KEY_TAILS) {
+            val key = origin + tail
+            val stored = appDb.bookSourceDao.getBookSource(key)
+            if (stored == null) {
+                if (freeKey == null) freeKey = key
+            } else if (isSmartSource(stored)) {
+                // A source of another group is hand-written or changed by the user. Skip it.
+                smartSources.add(stored)
+            }
         }
-        val oldSource = appDb.bookSourceDao.getBookSource(sourceKey)?.takeIf { isSmartSource(it) }
+        // Try the source of the bookshelf book first.
+        smartSources.sortByDescending { it.bookSourceUrl == shelfBook?.origin }
         var verified: Verified? = null
         var lastError: Throwable? = null
-        if (oldSource != null) {
-            // The source of an earlier book of this site. Other books depend on it, so keep it
-            // as it is when it also reads this book.
+        for (source in smartSources) {
+            currentCoroutineContext().ensureActive()
+            // Other books depend on this source, so keep it as it is when it reads this book.
             try {
-                verified = verifyOld(oldSource, tocUrl, tocResult, meta)
+                verified = verifyOld(source, tocUrl, tocResult, meta)
+                break
             } catch (e: Throwable) {
                 currentCoroutineContext().ensureActive()
                 lastError = e
             }
         }
         if (verified == null) {
+            // A source that other bookshelf books use stays as it is. They can have another
+            // page layout, and a new source would break them.
+            val users = appDb.bookDao.all.filter { it.bookUrl != shelfBook?.bookUrl }
+                .map { it.origin }.toSet()
+            val overwrite = smartSources.firstOrNull { it.bookSourceUrl !in users }
+            val sourceKey = overwrite?.bookSourceUrl
+                ?: freeKey
+                ?: smartSources.lastOrNull()?.bookSourceUrl
+                ?: throw SmartImportException("这个网站已经有手写的书源，自动书源没有地方保存。")
+            val orderFrom = overwrite ?: smartSources.firstOrNull { it.bookSourceUrl == sourceKey }
+            val pagingFrom = smartSources.firstOrNull {
+                !it.ruleToc?.nextTocUrl.isNullOrBlank() ||
+                        !it.ruleContent?.nextContentUrl.isNullOrBlank()
+            }
             val novelMeta = SmartPageAnalyzer.hasNovelMeta(tocFirstPage.doc)
             val modes = if (session.needWebView) listOf(true) else listOf(false, true)
-            for (useWebView in modes) {
-                currentCoroutineContext().ensureActive()
-                try {
-                    verified = verifyNew(
-                        sourceKey, origin, tocUrl, tocResult, content, meta,
-                        useWebView, novelMeta, oldSource
-                    )
-                    break
-                } catch (e: Throwable) {
+            // First with the paging rules of an older source, then without them. They can be
+            // the reason why the older source failed.
+            val pagingChoices = if (pagingFrom != null) listOf(pagingFrom, null) else listOf(null)
+            attempts@ for (useWebView in modes) {
+                for (paging in pagingChoices) {
                     currentCoroutineContext().ensureActive()
-                    lastError = e
-                    AppLog.put(
-                        "智能识别校验失败(webView=$useWebView) $tocUrl\n${e.localizedMessage}", e
-                    )
+                    try {
+                        verified = verifyNew(
+                            sourceKey, origin, tocUrl, tocResult, content, meta,
+                            useWebView, novelMeta, orderFrom, paging
+                        )
+                        break@attempts
+                    } catch (e: Throwable) {
+                        currentCoroutineContext().ensureActive()
+                        lastError = e
+                        AppLog.put(
+                            "智能识别校验失败(webView=$useWebView) $tocUrl\n${e.localizedMessage}", e
+                        )
+                    }
                 }
             }
         }
@@ -202,25 +275,32 @@ object SmartBookImporter {
         val book = done.book
         // The bookshelf holds one book for each name and author. Saving a second one would
         // delete the first one with its reading position.
-        val sameName = appDb.bookDao.getBook(book.name, book.author)
-        if (sameName != null && sameName.bookUrl != book.bookUrl && sameName.isLocal) {
-            throw SmartImportException("书架上已经有一本同名的本地书《${book.name}》。请先把它改名或者移出书架，再试一次。")
-        }
-        if (sameName != null && sameName.bookUrl != book.bookUrl &&
-            sameName.origin == done.source.bookSourceUrl && book.author.isBlank()
-        ) {
-            throw SmartImportException(
-                "书架上已经有一本从这个网站加入的《${book.name}》，而且这本书找不到作者，无法确认是不是同一本书。"
-            )
+        val sameName = if (shelfBook != null) null else appDb.bookDao.getBook(book.name, book.author)
+        if (sameName != null) {
+            if (sameName.isLocal) {
+                throw SmartImportException("书架上已经有一本同名的本地书《${book.name}》。请先把它改名或者移出书架，再试一次。")
+            }
+            val sameSite = KEY_TAILS.any { origin + it == sameName.origin }
+            if (sameSite && book.author.isBlank()) {
+                throw SmartImportException(
+                    "书架上已经有一本从这个网站加入的《${book.name}》，而且这本书找不到作者，无法确认是不是同一本书。"
+                )
+            }
         }
         if (done.sourceChanged) {
             appDb.bookSourceDao.insert(done.source)
         }
-        if (sameName != null && sameName.bookUrl != book.bookUrl) {
-            // The same book from another source. Move it here and keep the reading position.
-            val moved = migrateBookForUrlAdd(sameName, book, done.chapters, groupId)
-            replaceBookAfterSourceChange(sameName, moved, done.chapters, clearActiveReader = false)
-            return@withContext ImportResult(moved, done.chapters.size, false, movedExisting = true)
+        val oldBook = shelfBook ?: sameName
+        if (oldBook != null) {
+            // The same book, from this page before or from another source. Put the new data
+            // in its place and keep the reading position.
+            val moved = migrateBookForUrlAdd(oldBook, book, done.chapters, groupId)
+            replaceBookAfterSourceChange(oldBook, moved, done.chapters, clearActiveReader = true)
+            return@withContext ImportResult(
+                moved, done.chapters.size,
+                alreadyOnShelf = shelfBook != null,
+                movedExisting = shelfBook == null
+            )
         }
         book.order = appDb.bookDao.minOrder - 1
         book.group = mergeBookGroupForUrlAdd(book.group, groupId)
@@ -243,10 +323,25 @@ object SmartBookImporter {
         return SmartPageAnalyzer.stripFragment(SmartSourceRules.plainUrl(url))
     }
 
-    /** A longer list only wins when it is the same book, so it must hold the list in hand. */
-    private fun isBetterToc(found: TocResult, current: TocResult?): Boolean {
+    /** A link that can lead to the chapter list. */
+    private class Candidate(
+        val url: String,
+        /** True for the folder above the page. No link text says that it is the list. */
+        val weak: Boolean
+    )
+
+    /**
+     * A longer list only wins when it is a list of the same book.
+     * @param weak true when the page of [found] is only a guess
+     */
+    private fun isBetterToc(found: TocResult, current: TocResult?, weak: Boolean): Boolean {
         if (current == null) return true
         if (found.linkCount <= current.linkCount) return false
+        // The first page of a long list does not hold the newest chapters, but all chapters
+        // of one book are in one folder.
+        if (!weak && SmartPageAnalyzer.chapterFolder(found.chapterUrls) ==
+            SmartPageAnalyzer.chapterFolder(current.chapterUrls)
+        ) return true
         val urls = found.chapterUrls.toHashSet()
         val shared = current.chapterUrls.count { it in urls }
         return shared * 2 >= current.linkCount
@@ -296,8 +391,14 @@ object SmartBookImporter {
         val infoPage = session.fetch(infoUrl) { true } ?: return meta
         val info = SmartPageAnalyzer.extractMeta(infoPage.doc, infoPage.url, false)
         // Only trust the details page when it is about the same book.
-        if (info.name.isNotBlank() && meta.name.isNotBlank() && info.name != meta.name) return meta
+        if (!isSameName(info.name, meta.name)) return meta
         return meta.merge(info)
+    }
+
+    /** One page can show "书名" and another one "书名小说", so a part of the name is enough. */
+    private fun isSameName(a: String, b: String): Boolean {
+        if (a.isBlank() || b.isBlank()) return true
+        return a == b || a.contains(b) || b.contains(a)
     }
 
     private class Verified(
@@ -364,7 +465,11 @@ object SmartBookImporter {
         return Verified(source, book, chapters, sourceChanged = false)
     }
 
-    /** Writes a new source and tests it. Throws when it does not read this book. */
+    /**
+     * Writes a new source and tests it. Throws when it does not read this book.
+     * @param orderFrom the source that the new one replaces, if there is one
+     * @param pagingFrom a source of the same site that gives its "next page" rules
+     */
     private suspend fun verifyNew(
         sourceKey: String,
         origin: String,
@@ -374,7 +479,8 @@ object SmartBookImporter {
         meta: BookMeta,
         useWebView: Boolean,
         novelMetaOnListPage: Boolean,
-        oldSource: BookSource?
+        orderFrom: BookSource?,
+        pagingFrom: BookSource?
     ): Verified {
         var reverse = toc.reverse
         var source: BookSource
@@ -385,7 +491,7 @@ object SmartBookImporter {
             val spec = SmartSourceRules.build(
                 tocUrl, toc, content, useWebView, reverse, novelMetaOnListPage
             )
-            source = buildSource(sourceKey, origin, spec, oldSource)
+            source = buildSource(sourceKey, origin, spec, orderFrom, pagingFrom)
             book = newBook(source, spec.bookUrl, meta)
             chapters = readChapters(source, book, toc)
             // The server can send the list in another order than the browser shows it.
@@ -403,23 +509,25 @@ object SmartBookImporter {
         sourceKey: String,
         origin: String,
         spec: SmartSourceSpec,
-        oldSource: BookSource?
+        orderFrom: BookSource?,
+        pagingFrom: BookSource?
     ): BookSource {
         val host = origin.substringAfter("://")
-        // A short book has no "next page" link. Keep the paging of the older source, because
-        // longer books of the same site need it.
+        // A short book has no "next page" link. Longer books of the same site need the rule,
+        // so take it from an older source of the site.
         val nextTocUrl = spec.nextTocUrl
-            ?: SmartSourceRules.convertPageRule(oldSource?.ruleToc?.nextTocUrl, spec.useWebView)
+            ?: SmartSourceRules.convertPageRule(pagingFrom?.ruleToc?.nextTocUrl, spec.useWebView)
         val nextContentUrl = spec.nextContentUrl
             ?: SmartSourceRules.convertPageRule(
-                oldSource?.ruleContent?.nextContentUrl, spec.useWebView
+                pagingFrom?.ruleContent?.nextContentUrl, spec.useWebView
             )
         return BookSource(
             bookSourceUrl = sourceKey,
-            bookSourceName = "智能·$host",
+            bookSourceName = "智能·$host" + sourceKey.substringAfter('#', "").removePrefix("smart")
+                .let { if (it.isEmpty()) "" else " $it" },
             bookSourceGroup = SMART_GROUP,
             bookSourceType = BookSourceType.default,
-            customOrder = oldSource?.customOrder ?: (appDb.bookSourceDao.maxOrder + 1),
+            customOrder = orderFrom?.customOrder ?: (appDb.bookSourceDao.maxOrder + 1),
             enabled = true,
             enabledExplore = false,
             enabledCookieJar = true,
@@ -454,22 +562,39 @@ object SmartBookImporter {
 
         /**
          * True for a "prove you are human" page. A normal page can load the same check script,
-         * so a page with a chapter list or a chapter text is not blocked.
+         * so a page with a chapter list, a chapter text, book tags or much text is not blocked.
          */
         fun isBlocked(): Boolean {
             if (html.isBlank()) return true
             if (!SmartPageAnalyzer.isChallengePage(html)) return false
+            if (SmartPageAnalyzer.hasNovelMeta(doc)) return false
+            if (doc.body().text().length > 1000) return false
             return SmartPageAnalyzer.detectToc(doc, url) == null &&
                     SmartPageAnalyzer.detectContent(doc, url) == null
         }
     }
 
-    /** Loads pages for one site and remembers whether the site needs the hidden web view. */
-    private class Session(origin: String) {
+    /**
+     * Loads pages of one site and remembers whether the site needs the hidden web view.
+     * @param site the site that all pages must be on. Null takes the site of the first page.
+     */
+    private class Session(origin: String, site: String?) {
 
-        /** True after the plain request failed and the hidden web view worked. */
-        var needWebView = false
+        var site: String? = site
             private set
+
+        /** True after a plain request got a "prove you are human" page. */
+        private var plainBlocked = false
+
+        /** Count of pages that only the hidden web view could read. */
+        private var webViewWins = 0
+
+        /** Count of failures of the hidden web view, one after the other. */
+        private var webViewFails = 0
+
+        /** True when the plain request does not work for this site. One failure is not enough. */
+        val needWebView: Boolean
+            get() = plainBlocked || webViewWins >= 2
 
         // Not saved. It only gives the requests the cookies and headers of the site.
         private val source = BookSource(
@@ -489,9 +614,12 @@ object SmartBookImporter {
                 plain = load(url, false)
                 if (plain != null && accept(plain)) return plain
             }
+            // A site that wants a click from the user makes the web view wait a long time.
+            if (webViewFails >= 2) return plain
             val rendered = load(url, true)
+            if (rendered == null) webViewFails++ else webViewFails = 0
             if (rendered != null && accept(rendered)) {
-                needWebView = true
+                webViewWins++
                 return rendered
             }
             return plain ?: rendered
@@ -505,12 +633,21 @@ object SmartBookImporter {
                     source = source,
                     coroutineContext = currentCoroutineContext()
                 ).getStrResponseAwait()
-                val body = response.body
-                if (body == null) {
-                    null
-                } else {
-                    Page(url, body, response.url).takeIf { !it.isBlocked() }
+                val body = response.body ?: return null
+                val page = Page(url, body, response.url)
+                if (page.isBlocked()) {
+                    if (!webView) plainBlocked = true
+                    return null
                 }
+                // A link can lead to another site. Pages of another site are not this book.
+                val pageSite = NetworkUtils.getSubDomain(page.url)
+                val wanted = site
+                if (wanted == null) {
+                    site = pageSite
+                } else if (pageSite != wanted) {
+                    return null
+                }
+                page
             } catch (e: Throwable) {
                 // A web view timeout is a cancel error of its own. Only stop when the user
                 // cancelled the whole job.
