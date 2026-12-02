@@ -334,7 +334,8 @@ object SmartPageAnalyzer {
     private val shortVisitParam = Regex("r|t")
     private val plainNumber = Regex("[0-9.]+")
     private val longNumber = Regex("\\d{10,}")
-    private val randomText = Regex("[A-Za-z0-9]{16,}")
+    private val visitWord = Regex("token|sign|auth|session|secret|passw|nonce")
+    private val randomText = Regex("[A-Za-z0-9._~+-]{16,}")
 
     /** True for a time in milliseconds and for a long mix of letters and digits. */
     private fun looksRandom(value: String): Boolean {
@@ -440,7 +441,8 @@ object SmartPageAnalyzer {
             if (digitRun.findAll(value).any { it.value in numbers }) return@filter true
             // A time with no name, as in "?1700000000000".
             if (value.isEmpty()) return@filter !longNumber.matches(name)
-            if (visitParam.matches(name) || looksRandom(value)) return@filter false
+            if (visitParam.matches(name) || visitWord.containsMatchIn(name)) return@filter false
+            if (looksRandom(value)) return@filter false
             // "t=1" or "r=0.52" is a time or a random value. "r=novel/chapters" is not.
             !(shortVisitParam.matches(name) && plainNumber.matches(value))
         }

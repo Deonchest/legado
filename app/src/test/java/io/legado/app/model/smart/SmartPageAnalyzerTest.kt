@@ -692,6 +692,13 @@ class SmartPageAnalyzerTest {
         )) {
             assertEquals(address, SmartPageAnalyzer.stableLoadAddress(address, numbers))
         }
+        // A key of the user goes, also with a long name or with marks in its value.
+        assertEquals(
+            "https://x.com/a/84230",
+            SmartPageAnalyzer.stableLoadAddress(
+                "https://x.com/a/84230?access_token=abc&k=eyJhbGciOi.eyJzdWIi-1234_x", numbers
+            )
+        )
         // A time with no name, and a long mix of letters and digits.
         assertEquals(
             "https://x.com/a/84230",
