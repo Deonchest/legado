@@ -72,6 +72,10 @@ class WebViewModel(application: Application) : BaseViewModel(application) {
                     "<head><script>$JS_INJECTION2</script></head>$it"
                 }
             }
+            if (intent.getBooleanExtra("smartSearch", false)) {
+                // The web search uses the real user agent. The sources must use it too.
+                SmartBookImporter.upgradeSources()
+            }
             source = SourceHelp.getSource(sourceOrigin, sourceType)
             val analyzeUrl = AnalyzeUrl(url, source = source, coroutineContext = coroutineContext)
             baseUrl = analyzeUrl.url

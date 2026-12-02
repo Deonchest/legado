@@ -323,6 +323,9 @@ class SmartPageAnalyzerTest {
         assertFalse(option.contains("&&"))
         assertFalse(option.contains("||"))
         assertFalse(option.contains("@"))
+        // Every automatic source asks for the real user agent of the web view.
+        assertTrue(SmartSourceRules.HEADER.startsWith("@js:"))
+        assertTrue(SmartSourceRules.HEADER.contains("\"User-Agent\":String(java.getWebViewUA())"))
         // A slash would move the folder of a list page address into the option.
         assertFalse(option.contains("/"))
         assertEquals(

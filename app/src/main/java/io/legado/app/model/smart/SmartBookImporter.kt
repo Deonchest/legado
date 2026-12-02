@@ -93,6 +93,22 @@ object SmartBookImporter {
     }
 
     /**
+     * Gives the automatic sources of earlier versions the request header of this version.
+     * Without it they say that they are a desktop browser, and the site check that the user
+     * passed in the in-app browser is not valid for them.
+     * A header that the user wrote stays as it is. Do not call this on the main thread.
+     */
+    fun upgradeSources() {
+        kotlin.runCatching {
+            val old = appDb.bookSourceDao.getByGroup(SMART_GROUP)
+                .filter { isSmartSource(it) && it.header.isNullOrBlank() }
+            if (old.isEmpty()) return
+            old.forEach { it.header = SmartSourceRules.HEADER }
+            appDb.bookSourceDao.update(*old.toTypedArray())
+        }
+    }
+
+    /**
      * @param pageUrl address of a chapter list, a chapter or a book details page
      * @param pageHtml HTML of that page as the browser shows it, when the caller has it
      * @param groupId bookshelf group of the new book, 0 for none
@@ -105,6 +121,7 @@ object SmartBookImporter {
         groupId: Long = 0,
         replace: ReplaceTarget? = null
     ): ImportResult = withContext(Dispatchers.IO) {
+        upgradeSources()
         val startUrl = cleanUrl(pageUrl)
         val startOrigin = NetworkUtils.getBaseUrl(startUrl)
             ?: throw SmartImportException("这不是一个网页地址：$pageUrl")
@@ -663,6 +680,7 @@ object SmartBookImporter {
             enabled = true,
             enabledExplore = false,
             enabledCookieJar = true,
+            header = SmartSourceRules.HEADER,
             bookSourceComment = "这个书源是“网页搜索”自动生成的。网站改版后，请在网页里再点一次“加入书架”。",
             lastUpdateTime = System.currentTimeMillis(),
             ruleBookInfo = BookInfoRule(
@@ -732,7 +750,9 @@ object SmartBookImporter {
         private val source = BookSource(
             bookSourceUrl = origin,
             bookSourceName = origin,
-            enabledCookieJar = true
+            enabledCookieJar = true,
+            // The same user agent as the in-app browser, so its site check stays valid.
+            header = SmartSourceRules.HEADER
         )
 
         /**

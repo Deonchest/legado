@@ -54,6 +54,15 @@ object SmartSourceRules {
                 "document.documentElement.outerHTML)?null:document.documentElement.outerHTML\"}"
     )
 
+    /**
+     * Request header of every automatic source. It gives the real user agent of the web view
+     * of this phone, read at the time of the request.
+     * The app default says "Chrome on Windows". A site check such as Cloudflare compares the
+     * user agent with the real browser, sees that they do not agree, and blocks the page.
+     * The in-app browser, the hidden web view and the plain requests must all say the same.
+     */
+    const val HEADER = "@js:JSON.stringify({\"User-Agent\":String(java.getWebViewUA())})"
+
     /** True when [rule] loads in the hidden web view with the option of this version. */
     fun usesCurrentWebView(rule: String?): Boolean = rule?.contains(WEB_VIEW_OPTION) == true
 

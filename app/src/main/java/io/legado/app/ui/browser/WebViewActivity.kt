@@ -14,12 +14,15 @@ import android.webkit.CookieManager
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.addCallback
 import androidx.activity.viewModels
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.size
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewFeature
 import io.legado.app.R
 import io.legado.app.base.VMBaseActivity
 import io.legado.app.constant.AppConst.imagePathKey
@@ -141,7 +144,16 @@ class WebViewActivity : VMBaseActivity<ActivityWebViewBinding, WebViewModel>() {
         viewModel.initData(intent) {
             val url = viewModel.baseUrl
             val headerMap = viewModel.headerMap
-            val requestConfig = headerMap.toWebViewRequestConfig(AppConfig.userAgent)
+            // The web search shows sites as the real browser of this phone. A site check
+            // such as Cloudflare blocks a browser that says it is another one.
+            val defaultUserAgent = if (intent.getBooleanExtra("smartSearch", false)) {
+                kotlin.runCatching { WebSettings.getDefaultUserAgent(this) }.getOrNull()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: AppConfig.userAgent
+            } else {
+                AppConfig.userAgent
+            }
+            val requestConfig = headerMap.toWebViewRequestConfig(defaultUserAgent)
             initWebView(url, requestConfig.userAgent)
             val html = viewModel.html
             if (html.isNullOrEmpty()) {
@@ -384,6 +396,16 @@ class WebViewActivity : VMBaseActivity<ActivityWebViewBinding, WebViewModel>() {
             useWideViewPort = true
             loadWithOverviewMode = true
             userAgentString = userAgent
+        }
+        if (intent.getBooleanExtra("smartSearch", false)) {
+            // The check box of a site check runs in a frame of another site and needs cookies.
+            CookieManager.getInstance().setAcceptThirdPartyCookies(currentWebView, true)
+            // Do not send the package name of this app with every request.
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
+                WebSettingsCompat.setRequestedWithHeaderOriginAllowList(
+                    currentWebView.settings, emptySet()
+                )
+            }
         }
         AppCookieManager.applyToWebView(url)
         currentWebView.setOnLongClickListener {
