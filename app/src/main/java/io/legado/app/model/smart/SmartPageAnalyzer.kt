@@ -328,10 +328,20 @@ object SmartPageAnalyzer {
         Regex("\\.(js|css|png|jpe?g|gif|ico|svg|webp|woff2?|ttf|txt|zip|rar|epub|apk)$")
     private val mediaFile = Regex("\\.(mp3|mp4|m4a|webm|ogg|wav|m3u8|ts|bmp|avif|eot|otf|map)$")
     private val visitParam = Regex(
-        "_|_t|t|ts|time|timestamp|rand|random|rnd|r|cb|callback|token|sign|sig|signature|" +
-                "key|nonce|uid|sid|session|sessionid"
+        "_|_t|ts|time|timestamp|rand|random|rnd|cb|callback|token|sign|sig|signature|" +
+                "nonce|uid|session|sessionid"
     )
+    private val shortVisitParam = Regex("r|t")
+    private val plainNumber = Regex("[0-9.]+")
     private val longNumber = Regex("\\d{10,}")
+    private val randomText = Regex("[A-Za-z0-9]{16,}")
+
+    /** True for a time in milliseconds and for a long mix of letters and digits. */
+    private fun looksRandom(value: String): Boolean {
+        if (longNumber.matches(value)) return true
+        return randomText.matches(value) && value.any { it.isDigit() } &&
+                value.any { it.isLetter() }
+    }
     private val digitRun = Regex("\\d+")
 
     /** The part of [url] after the host: the path and the query. */
@@ -413,7 +423,8 @@ object SmartPageAnalyzer {
      * that are for one visit only. A time, a random value, a key of the user. A source
      * with such a value works today and fails tomorrow, and a key is private.
      *
-     * A value that is a number of the page, for example the book number, stays.
+     * A value that has a number of the page, for example the book number, stays. A value
+     * that is a name stays too, for example "action=get_chapters" or "r=novel/chapters".
      * When the site needs a value that is gone, the address gives no list and the import
      * does not use it.
      * @param numbers the numbers in the address of the page
@@ -426,8 +437,12 @@ object SmartPageAnalyzer {
             if (part.isEmpty()) return@filter false
             val name = part.substringBefore('=').lowercase()
             val value = part.substringAfter('=', "")
-            value in numbers || !(visitParam.matches(name) || longNumber.matches(value) ||
-                    value.length >= 16)
+            if (digitRun.findAll(value).any { it.value in numbers }) return@filter true
+            // A time with no name, as in "?1700000000000".
+            if (value.isEmpty()) return@filter !longNumber.matches(name)
+            if (visitParam.matches(name) || looksRandom(value)) return@filter false
+            // "t=1" or "r=0.52" is a time or a random value. "r=novel/chapters" is not.
+            !(shortVisitParam.matches(name) && plainNumber.matches(value))
         }
         val base = clean.substringBefore('?')
         return if (kept.isEmpty()) base else base + "?" + kept.joinToString("&")

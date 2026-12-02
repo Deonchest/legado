@@ -684,6 +684,25 @@ class SmartPageAnalyzerTest {
             "https://x.com/a/84230",
             SmartPageAnalyzer.stableLoadAddress("https://x.com/a/84230", numbers)
         )
+        // A value that is a name stays, also when it is long or has a short name.
+        for (address in listOf(
+            "https://x.com/index.php?r=novel/chapters&id=84230",
+            "https://x.com/wp-admin/admin-ajax.php?action=manga_get_chapters&manga=84230",
+            "https://x.com/a?url=%2Fbook%2F84230%2Findex.html"
+        )) {
+            assertEquals(address, SmartPageAnalyzer.stableLoadAddress(address, numbers))
+        }
+        // A time with no name, and a long mix of letters and digits.
+        assertEquals(
+            "https://x.com/a/84230",
+            SmartPageAnalyzer.stableLoadAddress("https://x.com/a/84230?1700000000000", numbers)
+        )
+        assertEquals(
+            "https://x.com/a/84230",
+            SmartPageAnalyzer.stableLoadAddress(
+                "https://x.com/a/84230?h=0123456789abcdef0123456789abcdef&r=0.52", numbers
+            )
+        )
     }
 
     @Test
