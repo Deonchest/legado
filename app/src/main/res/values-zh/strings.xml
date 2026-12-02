@@ -1763,6 +1763,8 @@
     <string name="smart_add_success">已加入书架，共 %d 章</string>
     <string name="smart_add_exists">这本书已经在书架上，共 %d 章</string>
     <string name="smart_add_moved">书架上已有这本书，现在改为从这个网页阅读，阅读进度已保留。共 %d 章</string>
+    <string name="smart_change_source">用这个网页换源</string>
+    <string name="smart_change_name_differs">这个网页的书是《%1$s》，你的书是《%2$s》。确定用这个网页换源吗？</string>
     <string name="smart_add_failed">无法加入这个网页</string>
     <string name="smart_add_read">开始阅读</string>
     <string name="smart_add_stay">继续浏览</string>

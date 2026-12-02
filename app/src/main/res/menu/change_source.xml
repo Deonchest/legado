@@ -19,6 +19,13 @@
         tools:ignore="AlwaysShowAction" />
 
     <item
+        android:id="@+id/menu_web_search"
+        android:title="@string/web_search"
+        android:icon="@drawable/ic_web_outline"
+        app:showAsAction="always"
+        tools:ignore="AlwaysShowAction" />
+
+    <item
         android:id="@+id/menu_source_manage"
         android:title="@string/book_source_manage"
         app:showAsAction="never" />

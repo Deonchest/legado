@@ -74,6 +74,9 @@ import io.legado.app.ui.widget.dialog.WaitDialog
 import io.legado.app.utils.startActivityForBook
 import io.legado.app.utils.toastOnUi
 import org.apache.commons.text.StringEscapeUtils
+import android.content.Intent
+import io.legado.app.help.IntentData
+import io.legado.app.model.smart.SmartBookImporter
 
 class WebViewActivity : VMBaseActivity<ActivityWebViewBinding, WebViewModel>() {
     companion object {
@@ -129,6 +132,9 @@ class WebViewActivity : VMBaseActivity<ActivityWebViewBinding, WebViewModel>() {
         binding.titleBar.title = intent.getStringExtra("title") ?: getString(R.string.loading)
         if (intent.getBooleanExtra("smartSearch", false)) {
             binding.tvSmartAdd.visible()
+            if (smartReplace != null) {
+                binding.tvSmartAdd.setText(R.string.smart_change_source)
+            }
             binding.tvSmartAdd.setOnClickListener { smartAddToShelf() }
         }
         binding.titleBar.subtitle = intent.getStringExtra("sourceName")
@@ -211,8 +217,12 @@ class WebViewActivity : VMBaseActivity<ActivityWebViewBinding, WebViewModel>() {
         }
         menu.findItem(R.id.menu_show_web_log)?.isChecked = sessionShowWebLog
         // The verification browser of a book source has another job.
-        menu.findItem(R.id.menu_smart_add)?.isVisible =
-            intent.getStringExtra("verificationResultKey") == null
+        menu.findItem(R.id.menu_smart_add)?.let {
+            it.isVisible = intent.getStringExtra("verificationResultKey") == null
+            if (smartReplace != null) {
+                it.setTitle(R.string.smart_change_source)
+            }
+        }
         return super.onPrepareOptionsMenu(menu)
     }
 
@@ -261,6 +271,42 @@ class WebViewActivity : VMBaseActivity<ActivityWebViewBinding, WebViewModel>() {
     /**
      * Reads the page on screen, finds the book in it and adds the book to the bookshelf.
      */
+    /** Set when the change-source screen of a book opened this browser. */
+    private val smartReplace: SmartBookImporter.ReplaceTarget? by lazy {
+        val bookUrl = intent.getStringExtra("smartReplaceUrl") ?: return@lazy null
+        SmartBookImporter.ReplaceTarget(
+            bookUrl,
+            intent.getStringExtra("smartReplaceName").orEmpty(),
+            intent.getStringExtra("smartReplaceAuthor").orEmpty()
+        )
+    }
+
+    /** Gives the new source back to the change-source screen and closes the browser. */
+    private fun finishSmartReplace(result: SmartBookImporter.ImportResult) {
+        val key = IntentData.put(result)
+        setResult(RESULT_OK, Intent().putExtra("smartResultKey", key))
+        finish()
+    }
+
+    private fun onSmartReplaceReady(
+        target: SmartBookImporter.ReplaceTarget,
+        result: SmartBookImporter.ImportResult
+    ) {
+        val pageName = result.pageBookName
+        if (pageName.isBlank() || SmartBookImporter.isSameBookName(pageName, target.name)) {
+            finishSmartReplace(result)
+            return
+        }
+        // The page is about a book with another name. Ask before the book changes.
+        alert(
+            title = getString(R.string.smart_change_source),
+            message = getString(R.string.smart_change_name_differs, pageName, target.name)
+        ) {
+            okButton { finishSmartReplace(result) }
+            cancelButton()
+        }
+    }
+
     private fun smartAddToShelf() {
         val url = currentWebView.url
         if (url.isNullOrBlank() || !url.startsWith("http", true)) {
@@ -276,8 +322,14 @@ class WebViewActivity : VMBaseActivity<ActivityWebViewBinding, WebViewModel>() {
             val job = viewModel.smartAddToShelf(
                 url = url,
                 html = html,
+                replace = smartReplace,
                 success = { result ->
-                    if (!isFinishing && !isDestroyed) {
+                    val target = smartReplace
+                    if (isFinishing || isDestroyed) {
+                        // The browser is closed. Nothing to show.
+                    } else if (target != null && result.pendingReplace) {
+                        onSmartReplaceReady(target, result)
+                    } else {
                         val message = getString(
                             when {
                                 result.alreadyOnShelf -> R.string.smart_add_exists

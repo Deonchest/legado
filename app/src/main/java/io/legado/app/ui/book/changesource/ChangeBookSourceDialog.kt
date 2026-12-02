@@ -39,7 +39,17 @@ import io.legado.app.ui.book.source.manage.BookSourceActivity
 import io.legado.app.ui.widget.dialog.WaitDialog
 import io.legado.app.ui.widget.recycler.VerticalDivider
 import io.legado.app.utils.ColorUtils
+import io.legado.app.help.IntentData
+import io.legado.app.help.book.isAudio
+import io.legado.app.help.book.isImage
+import io.legado.app.help.book.isLocal
+import io.legado.app.help.book.isVideo
+import io.legado.app.help.book.isWebFile
+import io.legado.app.model.smart.SmartBookImporter
+import io.legado.app.model.smart.WebSearchEngines
+import io.legado.app.ui.browser.WebViewActivity
 import io.legado.app.utils.StartActivityContract
+import io.legado.app.utils.getPrefString
 import io.legado.app.utils.applyTint
 import io.legado.app.utils.dpToPx
 import io.legado.app.utils.getCompatDrawable
@@ -83,6 +93,44 @@ class ChangeBookSourceDialog() : BaseDialogFragment(R.layout.dialog_book_change_
             val origin = it.data?.getStringExtra("origin") ?: return@registerForActivityResult
             viewModel.startSearch(origin)
         }
+
+    /** The browser of the web search comes back with a source for a web page. */
+    private val webSearchResult =
+        registerForActivityResult(StartActivityContract(WebViewActivity::class.java)) {
+            val key = it.data?.getStringExtra("smartResultKey")
+            val result = IntentData.get<SmartBookImporter.ImportResult>(key)
+                ?: return@registerForActivityResult
+            val source = result.source ?: return@registerForActivityResult
+            val toc = result.chapters ?: return@registerForActivityResult
+            val owner = viewLifecycleOwnerLiveData.value ?: return@registerForActivityResult
+            owner.lifecycleScope.launch {
+                owner.lifecycle.withStateAtLeast(RESUMED) {
+                    val callback = callBack ?: return@withStateAtLeast
+                    // The same call as for a source of the list.
+                    callback.changeTo(source, result.book, toc) {}
+                    dismissAllowingStateLoss()
+                }
+            }
+        }
+
+    /** The web import only reads text novels of web sites. */
+    private val canWebSearch: Boolean
+        get() = callBack?.oldBook?.let {
+            !it.isLocal && !it.isAudio && !it.isImage && !it.isVideo && !it.isWebFile
+        } == true
+
+    private fun startWebSearch() {
+        val book = callBack?.oldBook ?: return
+        val key = "${book.name} ${book.author}".trim()
+        webSearchResult.launch {
+            putExtra("title", getString(R.string.web_search))
+            putExtra("url", WebSearchEngines.buildUrl(getPrefString(WebSearchEngines.PREF_KEY), key))
+            putExtra("smartSearch", true)
+            putExtra("smartReplaceUrl", book.bookUrl)
+            putExtra("smartReplaceName", book.name)
+            putExtra("smartReplaceAuthor", book.author)
+        }
+    }
     override fun onStart() {
         super.onStart()
         setLayout(1f, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -124,6 +172,7 @@ class ChangeBookSourceDialog() : BaseDialogFragment(R.layout.dialog_book_change_
 
     private fun initMenu() {
         binding.toolBar.inflateMenu(R.menu.change_source)
+        binding.toolBar.menu.findItem(R.id.menu_web_search)?.isVisible = canWebSearch
         binding.toolBar.menu.applyTint(requireContext())
         binding.toolBar.setOnMenuItemClickListener(this)
         binding.toolBar.menu.findItem(R.id.menu_check_author)
@@ -402,6 +451,7 @@ class ChangeBookSourceDialog() : BaseDialogFragment(R.layout.dialog_book_change_
             }
 
             R.id.menu_start_stop -> viewModel.startOrStopSearch()
+            R.id.menu_web_search -> startWebSearch()
             R.id.menu_source_manage -> startActivity<BookSourceActivity>()
             R.id.menu_close -> dismissAllowingStateLoss()
             R.id.menu_refresh_list -> viewModel.startRefreshList()

@@ -20,6 +20,7 @@ import io.legado.app.model.smart.SmartPageAnalyzer.TocResult
 import io.legado.app.model.webBook.WebBook
 import io.legado.app.ui.main.bookshelf.mergeBookGroupForUrlAdd
 import io.legado.app.ui.main.bookshelf.migrateBookForUrlAdd
+import io.legado.app.utils.ChineseUtils
 import io.legado.app.utils.NetworkUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -54,8 +55,36 @@ object SmartBookImporter {
         /** True when the book was on the bookshelf with this address before this call. */
         val alreadyOnShelf: Boolean,
         /** True when a book with the same name and author moved to this web page. */
-        val movedExisting: Boolean = false
+        val movedExisting: Boolean = false,
+        /** The source that reads [book]. Only set for a change of source. */
+        val source: BookSource? = null,
+        /** The chapters of [book]. Only set for a change of source. */
+        val chapters: List<BookChapter>? = null,
+        /** The book name as the web page gives it. It can be another book than the user wants. */
+        val pageBookName: String = "",
+        /**
+         * True for a change of source. The book is not saved. The caller gives [source],
+         * [book] and [chapters] to the normal change-source code of the app.
+         */
+        val pendingReplace: Boolean = false
     )
+
+    /** The book that changes its source to a web page. */
+    class ReplaceTarget(val bookUrl: String, val name: String, val author: String)
+
+    /** One page can show "书名" and another one "书名小说", so a part of the name is enough. */
+    fun isSameBookName(a: String, b: String): Boolean {
+        if (a.isBlank() || b.isBlank()) return true
+        val x = simpleName(a)
+        val y = simpleName(b)
+        return x == y || x.contains(y) || y.contains(x)
+    }
+
+    /** The name in simplified Chinese, without spaces. Sites write one name in two scripts. */
+    private fun simpleName(name: String): String {
+        val trimmed = name.filterNot { it.isWhitespace() }
+        return kotlin.runCatching { ChineseUtils.t2s(trimmed) }.getOrDefault(trimmed)
+    }
 
     class SmartImportException(msg: String) : NoStackTraceException(msg)
 
@@ -67,11 +96,14 @@ object SmartBookImporter {
      * @param pageUrl address of a chapter list, a chapter or a book details page
      * @param pageHtml HTML of that page as the browser shows it, when the caller has it
      * @param groupId bookshelf group of the new book, 0 for none
+     * @param replace set for a change of source. The book and the chapters come back in the
+     * result and nothing is saved to the bookshelf.
      */
     suspend fun importFromPage(
         pageUrl: String,
         pageHtml: String? = null,
-        groupId: Long = 0
+        groupId: Long = 0,
+        replace: ReplaceTarget? = null
     ): ImportResult = withContext(Dispatchers.IO) {
         val startUrl = cleanUrl(pageUrl)
         val startOrigin = NetworkUtils.getBaseUrl(startUrl)
@@ -226,7 +258,13 @@ object SmartBookImporter {
         val shelfBook = (listOf("", SmartSourceRules.WEB_VIEW_OPTION) +
                 SmartSourceRules.OLD_WEB_VIEW_OPTIONS)
             .firstNotNullOfOrNull { appDb.bookDao.getBook(tocUrl + it) }
-        if (shelfBook != null) {
+        if (replace != null) {
+            // The new source of one book must not be the page of another bookshelf book.
+            // The change would put the two books on one address and delete one of them.
+            if (shelfBook != null && shelfBook.bookUrl != replace.bookUrl) {
+                throw SmartImportException("这个网页已经在书架上了：《${shelfBook.name}》。")
+            }
+        } else if (shelfBook != null) {
             val itsSource = appDb.bookSourceDao.getBookSource(shelfBook.origin)
             if (shelfBook.isLocal || (itsSource != null && !isSmartSource(itsSource))) {
                 // A hand-written source reads this book. Do not touch it.
@@ -243,7 +281,11 @@ object SmartBookImporter {
         // Step 3: collect the book name, the author and the cover.
         // Only the page of the user and the list page are sure to be about this book.
         var meta = collectMeta(session, listOf(startPage, tocFirstPage).distinct(), tocFirstPage, site)
-        if (shelfBook != null) {
+        val pageBookName = meta.name
+        if (replace != null) {
+            // A change of source keeps the name and the author of the book.
+            meta = meta.copy(name = replace.name, author = replace.author)
+        } else if (shelfBook != null) {
             // The name and the author are the key of a bookshelf book. Keep them.
             meta = meta.copy(name = shelfBook.name, author = shelfBook.author)
         }
@@ -282,7 +324,8 @@ object SmartBookImporter {
         if (verified == null) {
             // A source that other bookshelf books use stays as it is. They can have another
             // page layout, and a new source would break them.
-            val users = appDb.bookDao.all.filter { it.bookUrl != shelfBook?.bookUrl }
+            val users = appDb.bookDao.all
+                .filter { it.bookUrl != shelfBook?.bookUrl && it.bookUrl != replace?.bookUrl }
                 .map { it.origin }.toSet()
             val overwrite = smartSources.firstOrNull { it.bookSourceUrl !in users }
             val sourceKey = overwrite?.bookSourceUrl
@@ -324,6 +367,21 @@ object SmartBookImporter {
 
         // Step 5: save the source, the book and the chapters.
         val book = done.book
+        if (replace != null) {
+            // The change-source code of the app saves the book. It also moves the reading
+            // position and tells the open reader.
+            if (done.sourceChanged) {
+                appDb.bookSourceDao.insert(done.source)
+            }
+            return@withContext ImportResult(
+                book, done.chapters.size,
+                alreadyOnShelf = false,
+                source = done.source,
+                chapters = done.chapters,
+                pageBookName = pageBookName,
+                pendingReplace = true
+            )
+        }
         // The bookshelf holds one book for each name and author. Saving a second one would
         // delete the first one with its reading position.
         val sameName = if (shelfBook != null) null else appDb.bookDao.getBook(book.name, book.author)
@@ -460,14 +518,8 @@ object SmartBookImporter {
         val infoPage = session.fetch(infoUrl) { true } ?: return meta
         val info = SmartPageAnalyzer.extractMeta(infoPage.doc, infoPage.url, false)
         // Only trust the details page when it is about the same book.
-        if (!isSameName(info.name, meta.name)) return meta
+        if (!isSameBookName(info.name, meta.name)) return meta
         return meta.merge(info)
-    }
-
-    /** One page can show "书名" and another one "书名小说", so a part of the name is enough. */
-    private fun isSameName(a: String, b: String): Boolean {
-        if (a.isBlank() || b.isBlank()) return true
-        return a == b || a.contains(b) || b.contains(a)
     }
 
     private class Verified(

@@ -1876,6 +1876,8 @@
     <string name="smart_add_success">Added to the bookshelf. Chapters: %d</string>
     <string name="smart_add_exists">This book is already on the bookshelf. Chapters: %d</string>
     <string name="smart_add_moved">This book was on the bookshelf from another source. It now reads from this page. Your reading position is kept. Chapters: %d</string>
+    <string name="smart_change_source">Use this page as the source</string>
+    <string name="smart_change_name_differs">The book on this page is \"%1$s\". Your book is \"%2$s\". Change the source to this page?</string>
     <string name="smart_add_failed">Could not add this page</string>
     <string name="smart_add_read">Read now</string>
     <string name="smart_add_stay">Keep browsing</string>
