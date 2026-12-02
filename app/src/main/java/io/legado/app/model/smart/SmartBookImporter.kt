@@ -204,15 +204,14 @@ object SmartBookImporter {
         val tocFirstPage: Page = listPage
         val tocResult: TocResult = list
         // A short list that starts at a high chapter number is the "latest chapters" block
-        // of a long book, when the page also has a link to the full list. It is not the book.
+        // of a long book. It is not the book. An error is better than a book with only the
+        // newest chapters.
         // The last page of a list on more pages has a "previous page" link, so it is not here.
         if (tocResult.linkCount < SmartPageAnalyzer.GOOD_TOC_LINKS &&
             tocResult.nextPageKeyword == null &&
             SmartPageAnalyzer.findPrevPageLink(
                 tocFirstPage.doc, tocFirstPage.url, tocResult.chapterUrls.toSet()
-            ) == null &&
-            SmartPageAnalyzer.findTocLinks(tocFirstPage.doc, tocFirstPage.url, strongOnly = true)
-                .isNotEmpty()
+            ) == null
         ) {
             val firstNumber = tocResult.chapterTitles
                 .mapNotNull { SmartPageAnalyzer.chapterNumber(it) }
