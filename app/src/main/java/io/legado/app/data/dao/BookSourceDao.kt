@@ -169,9 +169,10 @@ interface BookSourceDao {
 
     @Query(
         """update book_sources set loginCheckJs = :js
-        where bookSourceUrl = :url and (loginCheckJs is null or trim(loginCheckJs) = '')"""
+        where bookSourceUrl = :url
+        and (loginCheckJs is null or trim(loginCheckJs) = '' or loginCheckJs in (:old))"""
     )
-    fun fillLoginCheckJs(url: String, js: String)
+    fun fillLoginCheckJs(url: String, js: String, old: List<String>)
 
     @Query(
         """select * from book_sources 

@@ -150,8 +150,9 @@ object SmartPageAnalyzer {
         "<title>Just a moment",
         "Attention Required! | Cloudflare",
         // Cloudflare pages that say "too many requests" or "access denied".
-        "cf-error-details",
         "error code: 10",
+        "You are being rate limited",
+        "<title>Access denied",
         "Checking your browser before accessing"
     )
 

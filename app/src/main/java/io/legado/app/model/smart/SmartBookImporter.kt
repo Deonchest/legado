@@ -99,7 +99,7 @@ object SmartBookImporter {
      * the user passed in the in-app browser is not valid for them.
      * A header or a check that the user wrote stays as it is. Each change is one database
      * statement for one field, so an edit by the user at the same time is not lost.
-     * Do not call this on the main thread.
+     * The app calls this at its start. Do not call this on the main thread.
      */
     fun upgradeSources() {
         kotlin.runCatching {
@@ -108,12 +108,12 @@ object SmartBookImporter {
                 if (source.header.isNullOrBlank()) {
                     appDb.bookSourceDao.fillHeader(source.bookSourceUrl, SmartSourceRules.HEADER)
                 }
-                if (source.loginCheckJs.isNullOrBlank()) {
+                val check = source.loginCheckJs
+                if (check.isNullOrBlank() || check in SmartSourceRules.OLD_LOGIN_CHECKS) {
                     appDb.bookSourceDao.fillLoginCheckJs(
                         source.bookSourceUrl,
-                        SmartSourceRules.loginCheck(
-                            SmartSourceRules.usesWebView(source.ruleToc?.chapterUrl)
-                        )
+                        SmartSourceRules.LOGIN_CHECK,
+                        SmartSourceRules.OLD_LOGIN_CHECKS
                     )
                 }
             }
@@ -124,9 +124,7 @@ object SmartBookImporter {
     private fun saveSource(source: BookSource) {
         // The tests of the import ran without this check, so that a blocked page made the
         // import try its next way and did not open a second browser.
-        source.loginCheckJs = SmartSourceRules.loginCheck(
-            SmartSourceRules.usesWebView(source.ruleToc?.chapterUrl)
-        )
+        source.loginCheckJs = SmartSourceRules.LOGIN_CHECK
         appDb.bookSourceDao.insert(source)
     }
 

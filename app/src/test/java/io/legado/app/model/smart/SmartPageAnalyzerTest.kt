@@ -328,9 +328,18 @@ class SmartPageAnalyzerTest {
         assertTrue(SmartSourceRules.HEADER.contains("\"User-Agent\":String(java.getWebViewUA())"))
         // A plain source loads the page again after the site check. A web view source uses
         // the page of the browser.
-        assertTrue(SmartSourceRules.loginCheck(false).endsWith("'网站验证'):result"))
-        assertTrue(SmartSourceRules.loginCheck(true).endsWith("'网站验证',false):result"))
-        assertTrue(SmartSourceRules.loginCheck(true).contains("_cf_chl_opt"))
+        assertEquals("java.smartSiteCheck(result)", SmartSourceRules.LOGIN_CHECK)
+        assertFalse(SmartSourceRules.LOGIN_CHECK in SmartSourceRules.OLD_LOGIN_CHECKS)
+        val check = "<script>window._cf_chl_opt={}</script>"
+        assertTrue(SmartSourceRules.isBlockedResponse(403, check, false))
+        assertTrue(SmartSourceRules.isBlockedResponse(200, check, true))
+        assertFalse(SmartSourceRules.isBlockedResponse(200, "<p>第一章</p>", false))
+        assertFalse(SmartSourceRules.isBlockedResponse(200, null, true))
+        // The hidden web view cannot show the check. It gives an error after its wait.
+        assertTrue(SmartSourceRules.isBlockedResponse(500, "NoStackTraceException: js执行超时", true))
+        assertTrue(SmartSourceRules.isBlockedResponse(500, "Timed out waiting for 60000 ms", true))
+        assertFalse(SmartSourceRules.isBlockedResponse(500, "NoStackTraceException: js执行超时", false))
+        assertFalse(SmartSourceRules.isBlockedResponse(500, "UnknownHostException", true))
         // A slash would move the folder of a list page address into the option.
         assertFalse(option.contains("/"))
         assertEquals(
@@ -504,6 +513,7 @@ class SmartPageAnalyzerTest {
     fun `human check pages are detected`() {
         assertTrue(SmartPageAnalyzer.isChallengePage("<html><head><title>Just a moment...</title></head></html>"))
         assertTrue(SmartPageAnalyzer.isChallengePage("error code: 1015"))
+        assertFalse(SmartPageAnalyzer.isChallengePage("<div class=\"cf-error-details\">Error code 521</div>"))
         assertTrue(SmartPageAnalyzer.isChallengePage(""))
         assertTrue(SmartPageAnalyzer.isChallengePage(null))
         assertFalse(SmartPageAnalyzer.isChallengePage(catalogTocHtml(10)))

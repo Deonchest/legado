@@ -140,6 +140,9 @@ object CookieManager {
         }
     }
 
+    private val cloudflareCookies =
+        setOf("cf_clearance", "__cf_bm", "_cfuvid", "__cflb", "__cfruid", "__cfwaitingroom")
+
     fun applyToWebView(url: String) {
         val baseUrl = NetworkUtils.getBaseUrl(url) ?: return
         val cookies = CookieStore.getCookie(url).splitNotBlank(";")
@@ -149,7 +152,7 @@ object CookieManager {
             // The web view has its own copy of the Cloudflare cookies, and it is the newest.
             // A second copy from the database can be old, and then the site check fails again.
             val name = it.substringBefore("=").trim()
-            if (name.startsWith("cf_") || name.startsWith("_cf") || name.startsWith("__cf")) {
+            if (name in cloudflareCookies || name.startsWith("cf_chl_")) {
                 return@forEach
             }
             cookieManager.setCookie(baseUrl, it)

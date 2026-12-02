@@ -93,6 +93,7 @@ class WebViewActivity : VMBaseActivity<ActivityWebViewBinding, WebViewModel>() {
     private var customWebViewCallback: WebChromeClient.CustomViewCallback? = null
     private var webPic: String? = null
     private var isCloudflareChallenge = false
+    private var smartCheckDone = false
     private var isFullScreen = false
     private var isWebFullscreen = false
     private var orientationBeforeWebFullscreen: Int? = null
@@ -671,13 +672,17 @@ class WebViewActivity : VMBaseActivity<ActivityWebViewBinding, WebViewModel>() {
                 view.evaluateJavascript("!!window._cf_chl_opt") {
                     if (it == "true") {
                         isCloudflareChallenge = true
-                    } else if (viewModel.sourceVerificationEnable &&
-                        (isCloudflareChallenge ||
-                                (viewModel.isSmartVerification && url?.startsWith("http", true) == true))
-                    ) {
+                    } else if (viewModel.isSmartVerification) {
                         // An automatic source opens this browser when its page was blocked.
-                        // When the page shows with no check, there is nothing for the user to
-                        // do, so the browser gives the page back and closes.
+                        // When a page shows with no check, there is nothing more for the user
+                        // to do, so the browser closes. The source then loads its page again.
+                        if (!smartCheckDone && url?.startsWith("http", true) == true) {
+                            smartCheckDone = true
+                            viewModel.saveVerificationResult(currentWebView) {
+                                finish()
+                            }
+                        }
+                    } else if (isCloudflareChallenge && viewModel.sourceVerificationEnable) {
                         viewModel.saveVerificationResult(currentWebView) {
                             finish()
                         }

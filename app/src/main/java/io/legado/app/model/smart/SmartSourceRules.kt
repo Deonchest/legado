@@ -64,26 +64,29 @@ object SmartSourceRules {
     const val HEADER = "@js:JSON.stringify({\"User-Agent\":String(java.getWebViewUA())})"
 
     /**
-     * Start of the check that runs on every page that an automatic source loads.
-     * It finds the Cloudflare check page. For a hidden web view it also finds the error that
-     * comes when the check page did not go away. The hidden web view cannot show the check.
+     * The check that runs on every page that an automatic source loads. The work is in
+     * [SmartSiteCheck]. Without it, a source stops when the pass of the site check gets old,
+     * and the user cannot do the check again.
      */
-    private const val CHECK_IF = "var b=String(result.body());" +
+    const val LOGIN_CHECK = "java.smartSiteCheck(result)"
+
+    private const val OLD_CHECK_IF = "var b=String(result.body());" +
             "(b.indexOf('_cf_chl_opt')>-1||(result.code()==500&&b.indexOf('js执行超时')>-1))" +
             "?java.startBrowserAwait(result.url(),'网站验证'"
 
-    /** Shows the site check in the browser, then loads the page again without a web view. */
-    const val LOGIN_CHECK = "$CHECK_IF):result"
-
-    /** Shows the site check in the browser, then uses the page that the browser shows. */
-    const val LOGIN_CHECK_WEB_VIEW = "$CHECK_IF,false):result"
+    /** The checks of an earlier build. They opened a browser for each request. */
+    val OLD_LOGIN_CHECKS = listOf("$OLD_CHECK_IF):result", "$OLD_CHECK_IF,false):result")
 
     /**
-     * The check for a source. Without it, a source stops when the pass of the site check
-     * gets old, and the user cannot do the check again.
+     * True when a response is the Cloudflare check and not the page.
+     * The hidden web view cannot show the check. It waits for the page and then gives an
+     * error, so for a web view source that error counts too.
      */
-    fun loginCheck(useWebView: Boolean): String {
-        return if (useWebView) LOGIN_CHECK_WEB_VIEW else LOGIN_CHECK
+    fun isBlockedResponse(code: Int, body: String?, webView: Boolean): Boolean {
+        val text = body ?: return false
+        if (text.contains("_cf_chl_opt")) return true
+        return webView && code == 500 &&
+                (text.contains("js执行超时") || text.contains("Timed out waiting"))
     }
 
     /** True when [rule] loads in the hidden web view with the option of this version. */

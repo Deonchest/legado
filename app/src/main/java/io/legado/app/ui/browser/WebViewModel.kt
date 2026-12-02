@@ -29,6 +29,7 @@ import io.legado.app.data.entities.BookSource
 import io.legado.app.help.webView.WebJsExtensions.Companion.JS_INJECTION2
 import io.legado.app.help.coroutine.Coroutine
 import io.legado.app.model.smart.SmartBookImporter
+import io.legado.app.model.smart.SmartSiteCheck
 
 class WebViewModel(application: Application) : BaseViewModel(application) {
     var source: BaseSource? = null
@@ -39,9 +40,10 @@ class WebViewModel(application: Application) : BaseViewModel(application) {
     val headerMap: HashMap<String, String> = hashMapOf()
     var sourceVerificationEnable: Boolean = false
 
-    /** True when this browser shows a site check for an automatic source. */
+    /** True when this browser shows the site check of an automatic source. */
     val isSmartVerification: Boolean
         get() = sourceVerificationEnable &&
+                intent?.getStringExtra("title") == SmartSiteCheck.TITLE &&
                 (source as? BookSource)?.let { SmartBookImporter.isSmartSource(it) } == true
     var refetchAfterSuccess: Boolean = true
     var verificationResultKey: String? = null
@@ -128,6 +130,12 @@ class WebViewModel(application: Application) : BaseViewModel(application) {
 
     fun saveVerificationResult(webView: WebView, success: () -> Unit) {
         if (!sourceVerificationEnable) {
+            return success.invoke()
+        }
+        if (isSmartVerification) {
+            // The source loads its page again by itself. It only waits for the end of the
+            // check, so there is no second request here that can fail.
+            SourceVerificationHelp.setResult(verificationResultKey, SmartSiteCheck.DONE, baseUrl)
             return success.invoke()
         }
         if (refetchAfterSuccess) {
