@@ -445,7 +445,12 @@ class SearchActivity : VMBaseActivity<ActivityBookSearchBinding, SearchViewModel
         } else if (restored && useWebSearch()) {
             // Android made this screen again, for example after a turn of the phone. The web
             // search of this key is done. Do not open the browser a second time.
-            searchView.setQuery(key, false)
+            if (viewModel.searchKey.isNotEmpty()) {
+                // A search with the book sources is there. Keep it and show its results.
+                visibleInputHelp(false)
+            } else {
+                searchView.setQuery(key, false)
+            }
         } else {
             searchView.setQuery(key, true)
         }
