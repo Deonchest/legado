@@ -600,6 +600,13 @@ class SmartPageAnalyzerTest {
                 chapterHtml, "https://x.com/chapter/84230/", emptySet(), "chapter/84230"
             ).isEmpty()
         )
+        // The same page under another host name is not a second address.
+        assertTrue(
+            SmartPageAnalyzer.findFullListLinks(
+                "<link rel=\"canonical\" href=\"https://m.x.com/list/84230/\">",
+                "https://www.x.com/list/84230/", emptySet(), null
+            ).isEmpty()
+        )
         // A page with no number in its address has no book number to look for.
         assertTrue(
             SmartPageAnalyzer.findFullListLinks(html, "https://twkan.com/", known, null).isEmpty()
@@ -622,6 +629,15 @@ class SmartPageAnalyzerTest {
         )
         assertNotNull(second)
         assertTrue(second!!.contains(">1?'https://x.com/api/list?id='+m[1]+'&all=1'"))
+        // A site can have two numbers for one book. The rule takes both from the page.
+        assertEquals(
+            "@js:var m=String(baseUrl).split(',{')[0]" +
+                    ".replace(/^[a-z]+:\\/\\/[^\\/]+/i,'').match(/\\d+/g);" +
+                    "(m?m.length:0)>1?'https://x.com/ajax/chapterlist/'+m[0]+'/'+m[1]+'.html':''",
+            SmartSourceRules.fullListRule(
+                "https://x.com/book/84/84230/", "https://x.com/ajax/chapterlist/84/84230.html", false
+            )
+        )
         // In web view mode the address gets the web view option.
         val webView = SmartSourceRules.fullListRule(page, full, true)
         assertNotNull(webView)

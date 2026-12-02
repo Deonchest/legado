@@ -321,7 +321,8 @@ object SmartPageAnalyzer {
     private val strongListWords = Regex("chapter|catalog|mulu|zhangjie")
     private val otherActionWords = Regex(
         "bookcase|addbook|vote|rating|recommend|comment|review|login|logout|register|" +
-                "pay|buy|report|search|download|delete"
+                "pay|buy|report|search|download|delete|fav|collect|shelf|mark|like|sign|" +
+                "subscri|ticket|reward"
     )
     private val staticFile =
         Regex("\\.(js|css|png|jpe?g|gif|ico|svg|webp|woff2?|ttf|txt|zip|rar|epub|apk)$")
@@ -355,11 +356,14 @@ object SmartPageAnalyzer {
         val numbers = pathNumbers(pageUrl).filter { it.length >= 2 }.toSet()
         if (numbers.isEmpty()) return emptyList()
         val self = stripFragment(pageUrl)
+        // The same page under another host name or with "http" is not a second address.
+        val selfPath = pathPart(pageUrl).trimEnd('/')
         val found = LinkedHashSet<String>()
         for (match in quotedAddress.findAll(html)) {
             val url = absoluteUrl(pageUrl, match.groupValues[1])?.let { stripFragment(it) }
                 ?: continue
             if (url == self || url in known || url in found) continue
+            if (pathPart(url).trimEnd('/') == selfPath) continue
             val path = pathPart(url).lowercase()
             if (!fullListWords.containsMatchIn(path)) continue
             if (otherActionWords.containsMatchIn(path)) continue

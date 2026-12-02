@@ -143,8 +143,8 @@ object SmartSourceRules {
      * Some sites show a part of the list and load the rest from a second address. That
      * address is the same for all books, with the number of the book in it.
      *
-     * The rule takes the numbers in the path of the list page, and puts one of them into
-     * [fullUrl] at the place of the book number. So the rule works for other books too.
+     * The rule takes the numbers in the path of the list page, and puts them into [fullUrl]
+     * at the places of the same numbers. So the rule works for other books too.
      * Returns null when [fullUrl] has no number of [pageUrl], or has a sign that a rule
      * cannot hold.
      */
@@ -152,14 +152,23 @@ object SmartSourceRules {
         val pageNumbers = SmartPageAnalyzer.pathNumbers(pageUrl)
         val pathStart = fullUrl.indexOf('/', fullUrl.indexOf("://") + 3)
         if (pathStart < 0) return null
-        val number = Regex("\\d+").findAll(fullUrl, pathStart)
-            .filter { it.value.length >= 2 && it.value in pageNumbers }
-            .maxByOrNull { it.value.length }
-            ?: return null
-        val index = pageNumbers.indexOf(number.value)
-        val prefix = fullUrl.substring(0, number.range.first)
-        val suffix = fullUrl.substring(number.range.last + 1)
-        if (!isPlainForRule(prefix) || !isPlainForRule(suffix)) return null
+        // A site can have two numbers for one book, for example "/84/84230/".
+        val address = StringBuilder()
+        var from = 0
+        var most = -1
+        for (number in Regex("\\d+").findAll(fullUrl, pathStart)) {
+            val index = pageNumbers.indexOf(number.value)
+            if (number.value.length < 2 || index < 0) continue
+            val text = fullUrl.substring(from, number.range.first)
+            if (!isPlainForRule(text)) return null
+            address.append('\'').append(text).append("'+m[").append(index).append("]+")
+            from = number.range.last + 1
+            if (index > most) most = index
+        }
+        if (most < 0) return null
+        val rest = fullUrl.substring(from)
+        if (!isPlainForRule(rest)) return null
+        address.append('\'').append(rest).append('\'')
         val tail = if (useWebView) {
             "+\"" + WEB_VIEW_OPTION.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
         } else {
@@ -169,7 +178,7 @@ object SmartSourceRules {
         // host are not numbers of the book.
         return "@js:var m=String(baseUrl).split(',{')[0]" +
                 ".replace(/^[a-z]+:\\/\\/[^\\/]+/i,'').match(/\\d+/g);" +
-                "(m?m.length:0)>$index?'$prefix'+m[$index]+'$suffix'$tail:''"
+                "(m?m.length:0)>$most?$address$tail:''"
     }
 
     /** False when [text] has a sign that ends a script text or that the rule splitter uses. */

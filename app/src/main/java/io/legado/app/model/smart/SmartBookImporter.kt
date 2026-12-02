@@ -598,36 +598,44 @@ object SmartBookImporter {
         val links = SmartPageAnalyzer.findFullListLinks(
             page.html, page.url, list.chapterUrls.toSet(), folder
         ).filter {
-            it !in visited && NetworkUtils.getSubDomain(it) == site &&
+            it !in visited && !sameAddress(it, page.url) &&
+                    NetworkUtils.getSubDomain(it) == site &&
                     SmartSourceRules.fullListRule(page.url, it, false) != null
         }
         if (links.isEmpty()) return null
-        // The source gets the page as the site sends it, not as the browser shows it.
-        val served: TocResult? = if (fromBrowser) {
-            session.fetch(page.url) { true }?.let { SmartPageAnalyzer.detectToc(it.doc, it.url) }
-        } else {
-            list
+        // A guessed address can fail in a way that says nothing about the site.
+        val state = session.loadState()
+        try {
+            // The source gets the page as the site sends it, not as the browser shows it.
+            val served: TocResult? = if (fromBrowser) {
+                session.fetch(page.url) { true }
+                    ?.let { SmartPageAnalyzer.detectToc(it.doc, it.url) }
+            } else {
+                list
+            }
+            val servedCount = served?.linkCount ?: 0
+            for (link in links.take(MAX_FULL_LIST_LOADS)) {
+                currentCoroutineContext().ensureActive()
+                val loaded = session.fetch(link) {
+                    SmartPageAnalyzer.detectToc(it.doc, it.url) != null
+                } ?: continue
+                val full = SmartPageAnalyzer.detectToc(loaded.doc, loaded.url) ?: continue
+                if (full.nextPageKeyword != null) continue
+                // It must give more than the page gives, and not less than the browser shows.
+                if (full.linkCount <= servedCount) continue
+                if (full.linkCount * 10 < list.linkCount * 9) continue
+                // It must be the list of the same book.
+                if (SmartPageAnalyzer.chapterFolder(full.chapterUrls) != folder) continue
+                val fullUrls = full.chapterUrls.toSet()
+                val base = served ?: list
+                val covered = base.chapterUrls.count { it in fullUrls }
+                if (covered * 10 < base.chapterUrls.size * 8) continue
+                return link to full
+            }
+            return null
+        } finally {
+            session.restoreLoadState(state)
         }
-        val servedCount = served?.linkCount ?: 0
-        for (link in links.take(MAX_FULL_LIST_LOADS)) {
-            currentCoroutineContext().ensureActive()
-            val loaded = session.fetch(link) {
-                SmartPageAnalyzer.detectToc(it.doc, it.url) != null
-            } ?: continue
-            val full = SmartPageAnalyzer.detectToc(loaded.doc, loaded.url) ?: continue
-            if (full.nextPageKeyword != null) continue
-            // It must give more than the page gives, and not less than the browser shows.
-            if (full.linkCount <= servedCount) continue
-            if (full.linkCount * 10 < list.linkCount * 9) continue
-            // It must be the list of the same book.
-            if (SmartPageAnalyzer.chapterFolder(full.chapterUrls) != folder) continue
-            val fullUrls = full.chapterUrls.toSet()
-            val base = served ?: list
-            val covered = base.chapterUrls.count { it in fullUrls }
-            if (covered * 10 < base.chapterUrls.size * 8) continue
-            return link to full
-        }
-        return null
     }
 
     private class Verified(
@@ -843,6 +851,18 @@ object SmartBookImporter {
 
         /** Count of failures of the hidden web view, one after the other. */
         private var webViewFails = 0
+
+        /** What the session knows about the ways to load a page of this site. */
+        fun loadState(): IntArray {
+            return intArrayOf(if (plainBlocked) 1 else 0, webViewWins, webViewFails)
+        }
+
+        /** Puts back a state from [loadState]. Loads of guessed addresses must not change it. */
+        fun restoreLoadState(state: IntArray) {
+            plainBlocked = state[0] == 1
+            webViewWins = state[1]
+            webViewFails = state[2]
+        }
 
         /** True when the plain request does not work for this site. One failure is not enough. */
         val needWebView: Boolean

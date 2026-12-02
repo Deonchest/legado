@@ -99,6 +99,7 @@ class SearchActivity : VMBaseActivity<ActivityBookSearchBinding, SearchViewModel
     private var precisionSearchMenuItem: MenuItem? = null
     private var showReadRecordMenuItem: MenuItem? = null
     private var isManualStopSearch = false
+    private var scopeFromIntent = false
 
     override fun onActivityCreated(savedInstanceState: Bundle?) {
         binding.llInputHelp.setBackgroundColor(backgroundColor)
@@ -106,7 +107,7 @@ class SearchActivity : VMBaseActivity<ActivityBookSearchBinding, SearchViewModel
         initSearchView()
         initOtherView()
         initData()
-        receiptIntent(intent)
+        receiptIntent(intent, restored = savedInstanceState != null)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -185,9 +186,17 @@ class SearchActivity : VMBaseActivity<ActivityBookSearchBinding, SearchViewModel
         }
     }
 
-    /** True when a search goes to the web. False when it uses the book sources. */
+    /** True when the user has the web search as the default. */
     private fun isWebSearchDefault(): Boolean {
         return getPrefBoolean(WebSearchEngines.PREF_DEFAULT, true)
+    }
+
+    /**
+     * True when a new search goes to the web. A search that another screen started for one
+     * source or one group uses the book sources.
+     */
+    private fun useWebSearch(): Boolean {
+        return isWebSearchDefault() && !scopeFromIntent
     }
 
     /** Searches the key with the book sources. */
@@ -218,7 +227,7 @@ class SearchActivity : VMBaseActivity<ActivityBookSearchBinding, SearchViewModel
                 precisionSearchMenuItem?.isChecked = getPrefBoolean(PreferKey.precisionSearch)
                 searchView.query?.toString()?.trim()?.let {
                     // A new search with the sources. It must not open the web search.
-                    if (isWebSearchDefault()) {
+                    if (useWebSearch()) {
                         if (it.isNotEmpty() && adapter.isNotEmpty()) searchSources(it)
                     } else {
                         searchView.setQuery(it, true)
@@ -267,7 +276,7 @@ class SearchActivity : VMBaseActivity<ActivityBookSearchBinding, SearchViewModel
         searchView.setOnQueryTextListener(object : SearchView.OnQueryTextListener {
             override fun onQueryTextSubmit(query: String): Boolean {
                 val searchKey = query.trim()
-                if (isWebSearchDefault() && searchKey.isNotEmpty()) {
+                if (useWebSearch() && searchKey.isNotEmpty()) {
                     // The web search is the default. The menu has the search with book sources.
                     searchView.clearFocus()
                     viewModel.saveSearchKey(searchKey)
@@ -372,7 +381,13 @@ class SearchActivity : VMBaseActivity<ActivityBookSearchBinding, SearchViewModel
         viewModel.searchScope.stateLiveData.observe(this) {
             if (!binding.llInputHelp.isVisible) {
                 searchView.query?.toString()?.trim()?.let {
-                    searchView.setQuery(it, true)
+                    // The user changed the sources of a search with book sources. Search
+                    // with them again. This is not a new search for the web.
+                    if (useWebSearch()) {
+                        if (it.isNotEmpty()) searchSources(it)
+                    } else {
+                        searchView.setQuery(it, true)
+                    }
                 }
             }
         }
@@ -416,8 +431,10 @@ class SearchActivity : VMBaseActivity<ActivityBookSearchBinding, SearchViewModel
     /**
      * 处理传入数据
      */
-    private fun receiptIntent(intent: Intent? = null) {
+    private fun receiptIntent(intent: Intent? = null, restored: Boolean = false) {
         val searchScope = intent?.getStringExtra("searchScope")
+        // Another screen asked for a search in one source or one group.
+        scopeFromIntent = !searchScope.isNullOrEmpty()
         searchScope?.let {
             viewModel.searchScope.update(searchScope, postValue = false, save = false)
         }
@@ -425,6 +442,10 @@ class SearchActivity : VMBaseActivity<ActivityBookSearchBinding, SearchViewModel
         if (key.isNullOrBlank()) {
             searchView.findViewById<TextView>(androidx.appcompat.R.id.search_src_text)
                 .requestFocus()
+        } else if (restored && useWebSearch()) {
+            // Android made this screen again, for example after a turn of the phone. The web
+            // search of this key is done. Do not open the browser a second time.
+            searchView.setQuery(key, false)
         } else {
             searchView.setQuery(key, true)
         }
