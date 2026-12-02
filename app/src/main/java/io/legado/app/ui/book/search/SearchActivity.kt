@@ -39,6 +39,9 @@ import io.legado.app.lib.theme.primaryTextColor
 import io.legado.app.ui.about.AppLogDialog
 import io.legado.app.ui.book.info.BookInfoActivity
 import io.legado.app.ui.book.source.manage.BookSourceActivity
+import io.legado.app.ui.browser.WebViewActivity
+import io.legado.app.lib.dialogs.selector
+import io.legado.app.model.smart.WebSearchEngines
 import io.legado.app.utils.ColorUtils
 import io.legado.app.utils.applyNavigationBarMargin
 import io.legado.app.utils.applyNavigationBarPadding
@@ -167,6 +170,28 @@ class SearchActivity : VMBaseActivity<ActivityBookSearchBinding, SearchViewModel
         return super.onMenuOpened(featureId, menu)
     }
 
+    /**
+     * Opens the search key in the in-app browser. The user picks a novel page there and
+     * adds it to the bookshelf with the button at the bottom of the browser.
+     */
+    private fun startWebSearch() {
+        val key = searchView.query?.toString().orEmpty()
+        val url = WebSearchEngines.buildUrl(getPrefString(WebSearchEngines.PREF_KEY), key)
+        startActivity<WebViewActivity> {
+            putExtra("title", getString(R.string.web_search))
+            putExtra("url", url)
+            putExtra("smartSearch", true)
+        }
+    }
+
+    private fun selectWebSearchEngine() {
+        val engines = WebSearchEngines.all
+        selector(R.string.web_search_engine, engines.map { it.name }) { _, index ->
+            putPrefString(WebSearchEngines.PREF_KEY, engines[index].name)
+            startWebSearch()
+        }
+    }
+
     override fun onCompatOptionsItemSelected(item: MenuItem): Boolean {
         when (item.itemId) {
             R.id.menu_precision_search -> {
@@ -189,6 +214,8 @@ class SearchActivity : VMBaseActivity<ActivityBookSearchBinding, SearchViewModel
             R.id.menu_search_result_filter -> showSearchResultFilterDialog()
             R.id.menu_search_scope -> alertSearchScope()
             R.id.menu_source_manage -> startActivity<BookSourceActivity>()
+            R.id.menu_web_search -> startWebSearch()
+            R.id.menu_web_search_engine -> selectWebSearchEngine()
             R.id.menu_log -> showDialogFragment(AppLogDialog())
             R.id.menu_1 -> viewModel.searchScope.update("")
             else -> {

@@ -23,6 +23,7 @@ import io.legado.app.help.http.okHttpClient
 import io.legado.app.help.http.text
 import io.legado.app.model.analyzeRule.AnalyzeUrl
 import io.legado.app.model.webBook.WebBook
+import io.legado.app.model.smart.SmartBookImporter
 import io.legado.app.utils.FileUtils
 import io.legado.app.utils.GSON
 import io.legado.app.utils.NetworkUtils
@@ -30,6 +31,7 @@ import io.legado.app.utils.fromJsonArray
 import io.legado.app.utils.fromJsonObject
 import io.legado.app.utils.isAbsUrl
 import io.legado.app.utils.isJsonArray
+import io.legado.app.utils.runCatchingCancellable
 import io.legado.app.utils.toastOnUi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -99,7 +101,21 @@ class BookshelfViewModel(application: Application) : BaseViewModel(application) 
                         }
                     }
                 }
-                val bookSource = source ?: continue
+                val matchedSource = source
+                if (matchedSource == null || SmartBookImporter.isSmartSource(matchedSource)) {
+                    // No hand-written source knows this site, so read the page itself.
+                    val imported = runCatchingCancellable {
+                        SmartBookImporter.importFromPage(bookUrl, null, groupId)
+                    }.onFailure {
+                        AppLog.put("添加网址失败 $bookUrl\n${it.localizedMessage}", it)
+                    }.getOrNull()
+                    if (imported != null) {
+                        successCount++
+                        addBookProgressLiveData.postValue(successCount)
+                    }
+                    continue
+                }
+                val bookSource: BookSource = matchedSource
                 val book = Book(
                     bookUrl = bookUrl,
                     origin = bookSource.bookSourceUrl,

@@ -26,6 +26,8 @@ import org.apache.commons.text.StringEscapeUtils
 import java.util.Date
 import io.legado.app.data.entities.BaseSource
 import io.legado.app.help.webView.WebJsExtensions.Companion.JS_INJECTION2
+import io.legado.app.help.coroutine.Coroutine
+import io.legado.app.model.smart.SmartBookImporter
 
 class WebViewModel(application: Application) : BaseViewModel(application) {
     var source: BaseSource? = null
@@ -147,6 +149,28 @@ class WebViewModel(application: Application) : BaseViewModel(application) {
                     success.invoke()
                 }
             }
+        }
+    }
+
+    /**
+     * Adds the book of the page that the browser shows to the bookshelf.
+     * @param html HTML of the page as the browser shows it
+     */
+    fun smartAddToShelf(
+        url: String,
+        html: String?,
+        success: (SmartBookImporter.ImportResult) -> Unit,
+        error: (String) -> Unit,
+        onDone: () -> Unit
+    ): Coroutine<SmartBookImporter.ImportResult> {
+        return execute {
+            SmartBookImporter.importFromPage(url, html)
+        }.onSuccess {
+            success.invoke(it)
+        }.onError {
+            error.invoke(it.localizedMessage ?: it.toString())
+        }.onFinally {
+            onDone.invoke()
         }
     }
 

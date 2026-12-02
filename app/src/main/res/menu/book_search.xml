@@ -21,6 +21,16 @@
         app:showAsAction="never" />
 
     <item
+        android:id="@+id/menu_web_search"
+        android:title="@string/web_search"
+        app:showAsAction="never" />
+
+    <item
+        android:id="@+id/menu_web_search_engine"
+        android:title="@string/web_search_engine"
+        app:showAsAction="never" />
+
+    <item
         android:id="@+id/menu_source_manage"
         android:title="@string/book_source_manage"
         app:showAsAction="never" />

@@ -70,6 +70,10 @@ import java.util.concurrent.TimeUnit.SECONDS
 import androidx.core.graphics.createBitmap
 import io.legado.app.help.WebCacheManager
 import io.legado.app.help.webView.WebJsExtensions.Companion.nameCache
+import io.legado.app.ui.widget.dialog.WaitDialog
+import io.legado.app.utils.startActivityForBook
+import io.legado.app.utils.toastOnUi
+import org.apache.commons.text.StringEscapeUtils
 
 class WebViewActivity : VMBaseActivity<ActivityWebViewBinding, WebViewModel>() {
     companion object {
@@ -123,6 +127,10 @@ class WebViewActivity : VMBaseActivity<ActivityWebViewBinding, WebViewModel>() {
             currentWebView.clearHistory()
         }
         binding.titleBar.title = intent.getStringExtra("title") ?: getString(R.string.loading)
+        if (intent.getBooleanExtra("smartSearch", false)) {
+            binding.tvSmartAdd.visible()
+            binding.tvSmartAdd.setOnClickListener { smartAddToShelf() }
+        }
         binding.titleBar.subtitle = intent.getStringExtra("sourceName")
         viewModel.initData(intent) {
             val url = viewModel.baseUrl
@@ -208,6 +216,7 @@ class WebViewActivity : VMBaseActivity<ActivityWebViewBinding, WebViewModel>() {
     override fun onCompatOptionsItemSelected(item: MenuItem): Boolean {
         when (item.itemId) {
             R.id.menu_web_refresh -> refresh()
+            R.id.menu_smart_add -> smartAddToShelf()
             R.id.menu_open_in_browser -> openUrl(viewModel.baseUrl)
             R.id.menu_copy_url -> sendToClip(viewModel.baseUrl)
             R.id.menu_ok -> {
@@ -244,6 +253,55 @@ class WebViewActivity : VMBaseActivity<ActivityWebViewBinding, WebViewModel>() {
             }
         }
         return super.onCompatOptionsItemSelected(item)
+    }
+
+    /**
+     * Reads the page on screen, finds the book in it and adds the book to the bookshelf.
+     */
+    private fun smartAddToShelf() {
+        val url = currentWebView.url
+        if (url.isNullOrBlank() || !url.startsWith("http", true)) {
+            toastOnUi(R.string.smart_add_no_page)
+            return
+        }
+        currentWebView.evaluateJavascript("document.documentElement.outerHTML") { raw ->
+            if (isFinishing || isDestroyed) return@evaluateJavascript
+            val html = kotlin.runCatching {
+                StringEscapeUtils.unescapeJson(raw).removeSurrounding("\"")
+            }.getOrNull()
+            val waitDialog = WaitDialog(this).setText(R.string.smart_add_working)
+            val job = viewModel.smartAddToShelf(
+                url = url,
+                html = html,
+                success = { result ->
+                    if (!isFinishing && !isDestroyed) {
+                        val message = getString(
+                            if (result.alreadyOnShelf) R.string.smart_add_exists
+                            else R.string.smart_add_success,
+                            result.chapterCount
+                        )
+                        alert(title = result.book.name, message = message) {
+                            positiveButton(getString(R.string.smart_add_read)) {
+                                startActivityForBook(result.book)
+                            }
+                            negativeButton(getString(R.string.smart_add_stay))
+                        }
+                    }
+                },
+                error = { message ->
+                    if (!isFinishing && !isDestroyed) {
+                        alert(title = getString(R.string.smart_add_failed), message = message) {
+                            okButton()
+                        }
+                    }
+                },
+                onDone = {
+                    kotlin.runCatching { waitDialog.dismiss() }
+                }
+            )
+            waitDialog.setOnCancelListener { job.cancel() }
+            waitDialog.show()
+        }
     }
 
     //实现starBrowser调起页面全屏
