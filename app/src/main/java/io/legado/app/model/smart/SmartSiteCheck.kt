@@ -35,7 +35,7 @@ object SmartSiteCheck {
     const val DONE = "smart-site-check-done"
 
     /** The longest time that a request waits for the user. */
-    private const val MAX_WAIT = 3 * 60 * 1000L
+    private const val MAX_WAIT = 5 * 60 * 1000L
 
     /** A pass is good for a much longer time than this. */
     private const val PASS_TIME = 10 * 60 * 1000L
@@ -68,6 +68,8 @@ object SmartSiteCheck {
             return result
         }
         if (!checked.add(analyzeUrl)) return result
+        // The host, when this request trusts a pass from a short time before.
+        var trustedHost: String? = null
         return try {
             val url = result.url()
             val host = url.toHttpUrlOrNull()?.host
@@ -76,7 +78,9 @@ object SmartSiteCheck {
             // browser has nothing to show for them.
             val passed = host?.let { lastPass[it] }
             val recent = passed != null && System.currentTimeMillis() - passed < PASS_TIME
-            if (!recent) {
+            if (recent) {
+                trustedHost = host
+            } else {
                 // A download or a refresh can run when no screen of the app shows. Android
                 // does not open a browser then, and nobody can do the check.
                 if (!isAppVisible() || !canOpenUi()) return result
@@ -101,8 +105,16 @@ object SmartSiteCheck {
                     coroutineContext = context
                 ).getStrResponse()
             }
+            if (again != null &&
+                SmartSourceRules.isBlockedResponse(again.code(), again.body(), true)
+            ) {
+                // The pass is not good any more, for example after a change of network.
+                // The next request shows the check again.
+                trustedHost?.let { lastPass.remove(it) }
+            }
             again ?: result
         } catch (e: Throwable) {
+            trustedHost?.let { lastPass.remove(it) }
             // The time limit of the check and the timeout of the hidden web view are
             // cancellations in name only. The request itself goes on and gets its old result.
             if (e is CancellationException && context[Job]?.isActive == false) throw e

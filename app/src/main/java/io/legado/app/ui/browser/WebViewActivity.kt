@@ -475,10 +475,15 @@ class WebViewActivity : VMBaseActivity<ActivityWebViewBinding, WebViewModel>() {
      * Closes the browser of a site check when the page stays without a check for a short
      * time. A site can send a page that goes to the check by script.
      */
-    private fun closeAfterSmartCheck() {
+    private fun closeAfterSmartCheck(tries: Int = 0) {
         val webView = currentWebView
         webView.postDelayed({
             if (smartCheckDone || isFinishing || isDestroyed || webView !== currentWebView) {
+                return@postDelayed
+            }
+            if (webView.progress < 100 && tries < 10) {
+                // The page goes to another page. Look again when that one is there.
+                closeAfterSmartCheck(tries + 1)
                 return@postDelayed
             }
             webView.evaluateJavascript("!!window._cf_chl_opt") {
@@ -711,6 +716,12 @@ class WebViewActivity : VMBaseActivity<ActivityWebViewBinding, WebViewModel>() {
                         }
                     }
                 }
+            }
+            if (view != null && view.title == null && !smartCheckDone &&
+                url?.startsWith("http", true) == true && viewModel.isSmartVerification
+            ) {
+                // A page with no title does not come to the test above.
+                closeAfterSmartCheck()
             }
         }
 
