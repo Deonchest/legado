@@ -92,6 +92,10 @@ object SmartPageAnalyzer {
     )
 
     private val nextPageKeywords = listOf("下一页", "下一頁", "下页", "下頁")
+    private val prevPageKeywords = listOf("上一页", "上一頁", "上页", "上頁")
+
+    /** The rule engine must drop script links too, so the selector ends with this. */
+    private const val LINK_FILTER = "[href]:not([href^=javascript])"
     private val nextPageEnglish = Regex("^next(\\s+page)?\\s*[>»›→]*$", RegexOption.IGNORE_CASE)
 
     /** Link texts that lead to the full chapter list, strongest first. */
@@ -113,7 +117,7 @@ object SmartPageAnalyzer {
                 "目录|目錄|小说|小說)$",
         RegexOption.IGNORE_CASE
     )
-    private val titleSplitRegex = Regex("[,，_|—–:：]| - ")
+    private val titleSplitRegex = Regex("[,，_|—–:：\\-]")
 
     private val stableNameRegex = Regex("^[A-Za-z_][A-Za-z0-9_-]*$")
     private val longDigitsRegex = Regex("\\d{3,}")
@@ -142,7 +146,10 @@ object SmartPageAnalyzer {
     /** Parses HTML the same way the rule engine does, so selectors match on both sides. */
     fun parse(html: String): Document = parseSourceHtml(html)
 
-    /** True for a "prove you are human" page instead of the real page. */
+    /**
+     * True when the HTML has the marks of a "prove you are human" page.
+     * A normal page can have the marks too, so also look for a chapter list or a chapter text.
+     */
     fun isChallengePage(html: String?): Boolean {
         if (html.isNullOrBlank()) return true
         return challengeMarks.any { html.contains(it, ignoreCase = true) }
@@ -170,12 +177,19 @@ object SmartPageAnalyzer {
             ?.filter { isUsableLink(it) }
             ?: return null
         if (selected.size < MIN_TOC_LINKS) return null
-        val urls = LinkedHashSet<String>()
+        // The rule engine keeps the last copy of a repeated link, so do the same here.
+        val seen = HashSet<String>()
+        val urls = ArrayList<String>()
         val titles = ArrayList<String>()
-        for (link in selected) {
+        for (link in selected.asReversed()) {
             val url = absoluteUrl(pageUrl, link.attr("href")) ?: continue
-            if (urls.add(url)) titles.add(link.text().trim())
+            if (seen.add(url)) {
+                urls.add(url)
+                titles.add(link.text().trim())
+            }
         }
+        urls.reverse()
+        titles.reverse()
         if (urls.size < MIN_TOC_LINKS) return null
         // Chapters of one book live in one folder. A "latest updates" list of many books does not.
         val largestFolder = urls.groupingBy { it.substringBeforeLast('/') }.eachCount()
@@ -183,10 +197,10 @@ object SmartPageAnalyzer {
         if (largestFolder * 10 < urls.size * 6) return null
         return TocResult(
             listSelector = selector,
-            chapterUrls = urls.toList(),
+            chapterUrls = urls,
             chapterTitles = titles,
             reverse = isDescending(titles),
-            nextPageKeyword = findNextPageKeyword(doc, pageUrl, urls)
+            nextPageKeyword = findPageLink(doc, pageUrl, seen, nextPageKeywords, true)?.first
         )
     }
 
@@ -227,24 +241,39 @@ object SmartPageAnalyzer {
             selector = uniqueSelector(doc, element),
             mode = if (bestOwn >= bestParagraphs) ContentMode.TEXT_NODES else ContentMode.PARAGRAPHS,
             textLength = total,
-            nextPageKeyword = findNextPageKeyword(doc, pageUrl, emptySet())
+            nextPageKeyword = findPageLink(doc, pageUrl, emptySet(), nextPageKeywords, true)?.first
         )
+    }
+
+    /** Returns the "previous page" link of a chapter list that has more than one page. */
+    fun findPrevPageLink(doc: Document, pageUrl: String, chapterUrls: Set<String>): String? {
+        return findPageLink(doc, pageUrl, chapterUrls, prevPageKeywords, false)?.second
+    }
+
+    /** True when the page carries the og:novel tags of one book. */
+    fun hasNovelMeta(doc: Document): Boolean {
+        return metaContent(doc, "og:novel:book_name").isNotBlank() ||
+                metaContent(doc, "og:novel:author").isNotBlank()
     }
 
     /**
      * Returns links that probably lead to the full chapter list, best guess first.
      * The parent folder of [pageUrl] is the last guess.
+     * [strongOnly] keeps only links that say "full list" in clear words.
      */
-    fun findTocLinks(doc: Document, pageUrl: String): List<String> {
+    fun findTocLinks(doc: Document, pageUrl: String, strongOnly: Boolean = false): List<String> {
         val result = LinkedHashSet<String>()
         val links = usableLinks(doc.body()).filter { it.text().trim().length <= 24 }
-        for (pattern in tocLinkPatterns) {
+        val patterns = if (strongOnly) tocLinkPatterns.take(1) else tocLinkPatterns
+        for (pattern in patterns) {
             for (link in links) {
                 if (!pattern.containsMatchIn(link.text().trim())) continue
                 absoluteUrl(pageUrl, link.attr("href"))?.let { result.add(it) }
             }
         }
-        parentFolder(pageUrl)?.let { result.add(it) }
+        if (!strongOnly) {
+            parentFolder(pageUrl)?.let { result.add(it) }
+        }
         result.remove(stripFragment(pageUrl))
         return result.toList()
     }
@@ -276,8 +305,7 @@ object SmartPageAnalyzer {
         if (author.isBlank()) {
             author = authorRegex.find(doc.body().text())?.groupValues?.get(1).orEmpty()
         }
-        val hasNovelMeta = metaContent(doc, "og:novel:book_name").isNotBlank() ||
-                metaContent(doc, "og:novel:author").isNotBlank()
+        val hasNovelMeta = hasNovelMeta(doc)
         val cover = if (hasNovelMeta) {
             absoluteUrl(pageUrl, metaContent(doc, "og:image")).orEmpty()
         } else ""
@@ -285,9 +313,13 @@ object SmartPageAnalyzer {
             metaContent(doc, "og:description").replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), "\n")
         } else ""
         if (name.isBlank() && headingFallback) {
-            name = cleanBookName(doc.selectFirst("h1")?.text().orEmpty())
+            // A site can put its own name in an h1. The book name is the one the title starts with.
+            val title = doc.title().trim()
+            val headings = doc.select("h1").map { cleanBookName(it.text()) }.filter { it.isNotBlank() }
+            name = headings.firstOrNull { title.startsWith(it) || title.contains("《$it》") }
+                ?: cleanBookName(titleSplitRegex.split(title).firstOrNull().orEmpty())
             if (name.isBlank()) {
-                name = cleanBookName(titleSplitRegex.split(doc.title()).firstOrNull().orEmpty())
+                name = headings.firstOrNull().orEmpty()
             }
         }
         return BookMeta(
@@ -500,6 +532,7 @@ object SmartPageAnalyzer {
             }
             steps.add(tag + classes.orEmpty().take(2).joinToString("") { ".$it" })
         }
+        steps[steps.lastIndex] = steps.last() + LINK_FILTER
         return uniqueSelector(doc, container) + ">" + steps.joinToString(">")
     }
 
@@ -520,23 +553,29 @@ object SmartPageAnalyzer {
         return kotlin.runCatching { doc.select(selector).size }.getOrDefault(0)
     }
 
-    private fun findNextPageKeyword(
+    /**
+     * Finds a paging link.
+     * @return the keyword in the link text and the absolute link address
+     */
+    private fun findPageLink(
         doc: Document,
         pageUrl: String,
-        chapterUrls: Set<String>
-    ): String? {
+        chapterUrls: Set<String>,
+        keywords: List<String>,
+        allowEnglishNext: Boolean
+    ): Pair<String, String>? {
         val current = stripFragment(pageUrl)
         for (link in doc.body().select("a[href]")) {
             val text = link.text().trim()
             if (text.isEmpty() || text.length > 12) continue
-            val keyword = nextPageKeywords.firstOrNull { text.startsWith(it) }
-                ?: (if (nextPageEnglish.matches(text)) "Next" else null)
+            val keyword = keywords.firstOrNull { text.startsWith(it) }
+                ?: (if (allowEnglishNext && nextPageEnglish.matches(text)) "Next" else null)
                 ?: continue
             val url = absoluteUrl(pageUrl, link.attr("href")) ?: continue
             if (url == current || url in chapterUrls) continue
             // The rule engine looks for the keyword in the own text of an element.
             if (!link.ownText().contains(keyword, ignoreCase = true)) continue
-            return keyword
+            return keyword to url
         }
         return null
     }

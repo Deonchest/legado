@@ -21,8 +21,8 @@ data class SmartSourceSpec(
     val nextContentUrl: String?,
     val infoName: String,
     val infoAuthor: String,
-    val infoIntro: String,
-    val infoCoverUrl: String,
+    val infoIntro: String?,
+    val infoCoverUrl: String?,
     val infoKind: String,
     val infoLastChapter: String
 )
@@ -32,17 +32,24 @@ object SmartSourceRules {
     /** URL option that tells the rule engine to load the page in the hidden web view. */
     const val WEB_VIEW_OPTION = ",{\"webView\":true}"
 
-    /** Rule tail that adds [WEB_VIEW_OPTION] to the end of every URL a rule returns. */
-    private const val WEB_VIEW_RULE_TAIL = "##\$##" + WEB_VIEW_OPTION
+    /**
+     * Rule tail that adds [WEB_VIEW_OPTION] to the end of every URL a rule returns.
+     * "\z" is the end of the text. It matches one time only, also after a line break.
+     */
+    private const val WEB_VIEW_RULE_TAIL = "##\\z##" + WEB_VIEW_OPTION
 
+    /**
+     * @param novelMetaOnListPage true when the chapter list page has the og:novel tags of the
+     * book. Without them, og:image and og:description belong to the site, not to the book.
+     */
     fun build(
         tocUrl: String,
         toc: TocResult,
         content: ContentResult,
         useWebView: Boolean,
-        reverse: Boolean = toc.reverse
+        reverse: Boolean = toc.reverse,
+        novelMetaOnListPage: Boolean = false
     ): SmartSourceSpec {
-        val urlTail = if (useWebView) WEB_VIEW_RULE_TAIL else ""
         val selector = content.selector
         val contentRule = when (content.mode) {
             ContentMode.TEXT_NODES -> "@css:$selector@textNodes||$selector>p@text"
@@ -53,24 +60,42 @@ object SmartSourceRules {
             useWebView = useWebView,
             chapterList = (if (reverse) "-" else "") + "@css:" + toc.listSelector,
             chapterName = "text",
-            chapterUrl = "href$urlTail",
-            nextTocUrl = toc.nextPageKeyword?.let { "text.$it@href$urlTail" },
+            chapterUrl = "href" + urlTail(useWebView),
+            nextTocUrl = toc.nextPageKeyword?.let { pageRule(it, useWebView) },
             content = contentRule,
-            nextContentUrl = content.nextPageKeyword?.let { "text.$it@href$urlTail" },
+            nextContentUrl = content.nextPageKeyword?.let { pageRule(it, useWebView) },
             infoName = metaRule("og:novel:book_name"),
             infoAuthor = metaRule("og:novel:author"),
-            infoIntro = metaRule("og:description"),
-            infoCoverUrl = metaRule("og:image"),
+            infoIntro = if (novelMetaOnListPage) metaRule("og:description") else null,
+            infoCoverUrl = if (novelMetaOnListPage) metaRule("og:image") else null,
             infoKind = metaRule("og:novel:category"),
             infoLastChapter = "@css:meta[property=\"og:novel:latest_chapter_name\"]@content" +
                     "||meta[property=\"og:novel:lastest_chapter_name\"]@content"
         )
     }
 
+    fun urlTail(useWebView: Boolean): String = if (useWebView) WEB_VIEW_RULE_TAIL else ""
+
+    /** True when [rule] sends its URLs to the hidden web view. */
+    fun usesWebView(rule: String?): Boolean = rule?.contains(WEB_VIEW_OPTION) == true
+
+    /**
+     * Moves a paging rule of an older source to the web view mode of a new source.
+     * Returns null when [rule] is empty.
+     */
+    fun convertPageRule(rule: String?, useWebView: Boolean): String? {
+        if (rule.isNullOrBlank()) return null
+        return rule.substringBefore("##") + urlTail(useWebView)
+    }
+
     /** Removes [WEB_VIEW_OPTION] and any other URL option from a book or chapter URL. */
     fun plainUrl(url: String): String {
         val index = url.indexOf(",{")
         return (if (index > 0) url.substring(0, index) else url).trim()
+    }
+
+    private fun pageRule(keyword: String, useWebView: Boolean): String {
+        return "text.$keyword@href" + urlTail(useWebView)
     }
 
     private fun metaRule(property: String): String {

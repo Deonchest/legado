@@ -210,6 +210,9 @@ class WebViewActivity : VMBaseActivity<ActivityWebViewBinding, WebViewModel>() {
             menu.findItem(R.id.menu_delete_source)?.isVisible = true
         }
         menu.findItem(R.id.menu_show_web_log)?.isChecked = sessionShowWebLog
+        // The verification browser of a book source has another job.
+        menu.findItem(R.id.menu_smart_add)?.isVisible =
+            intent.getStringExtra("verificationResultKey") == null
         return super.onPrepareOptionsMenu(menu)
     }
 
@@ -276,8 +279,11 @@ class WebViewActivity : VMBaseActivity<ActivityWebViewBinding, WebViewModel>() {
                 success = { result ->
                     if (!isFinishing && !isDestroyed) {
                         val message = getString(
-                            if (result.alreadyOnShelf) R.string.smart_add_exists
-                            else R.string.smart_add_success,
+                            when {
+                                result.alreadyOnShelf -> R.string.smart_add_exists
+                                result.movedExisting -> R.string.smart_add_moved
+                                else -> R.string.smart_add_success
+                            },
                             result.chapterCount
                         )
                         alert(title = result.book.name, message = message) {

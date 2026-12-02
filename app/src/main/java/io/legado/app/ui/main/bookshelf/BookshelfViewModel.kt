@@ -31,7 +31,6 @@ import io.legado.app.utils.fromJsonArray
 import io.legado.app.utils.fromJsonObject
 import io.legado.app.utils.isAbsUrl
 import io.legado.app.utils.isJsonArray
-import io.legado.app.utils.runCatchingCancellable
 import io.legado.app.utils.toastOnUi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -104,11 +103,15 @@ class BookshelfViewModel(application: Application) : BaseViewModel(application) 
                 val matchedSource = source
                 if (matchedSource == null || SmartBookImporter.isSmartSource(matchedSource)) {
                     // No hand-written source knows this site, so read the page itself.
-                    val imported = runCatchingCancellable {
+                    val imported = try {
                         SmartBookImporter.importFromPage(bookUrl, null, groupId)
-                    }.onFailure {
-                        AppLog.put("添加网址失败 $bookUrl\n${it.localizedMessage}", it)
-                    }.getOrNull()
+                    } catch (e: Throwable) {
+                        // A web view timeout is a cancel error of its own. Only stop when
+                        // the user cancelled the whole job.
+                        currentCoroutineContext().ensureActive()
+                        AppLog.put("添加网址失败 $bookUrl\n${e.localizedMessage}", e)
+                        null
+                    }
                     if (imported != null) {
                         successCount++
                         addBookProgressLiveData.postValue(successCount)
