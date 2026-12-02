@@ -217,7 +217,11 @@ object SmartPageAnalyzer {
      * Finds the element that holds the chapter text.
      * Returns null when no element has at least [MIN_CONTENT_LENGTH] characters of plain text.
      */
-    fun detectContent(doc: Document, pageUrl: String): ContentResult? {
+    fun detectContent(
+        doc: Document,
+        pageUrl: String,
+        chapterUrls: Set<String> = emptySet()
+    ): ContentResult? {
         val body = doc.body()
         var best: Element? = null
         var bestOwn = 0
@@ -250,8 +254,10 @@ object SmartPageAnalyzer {
             selector = uniqueSelector(doc, element),
             mode = if (bestOwn >= bestParagraphs) ContentMode.TEXT_NODES else ContentMode.PARAGRAPHS,
             textLength = total,
+            // A link to the next chapter of the list is safe too. The rule engine stops
+            // there. Another chapter of this site can have more parts behind the same link.
             nextPageKeyword = findPageLink(doc, pageUrl, emptySet(), nextPageKeywords, false)
-                ?.takeIf { isNextPartUrl(pageUrl, it.second) }
+                ?.takeIf { isNextPartUrl(pageUrl, it.second) || it.second in chapterUrls }
                 ?.first
         )
     }
@@ -290,6 +296,11 @@ object SmartPageAnalyzer {
     /** The address one folder above [pageUrl]. Null at the top of the site. */
     fun parentFolderUrl(pageUrl: String): String? = parentFolder(pageUrl)
 
+    /** Returns the "next page" link of a chapter list that has more than one page. */
+    fun findNextPageLink(doc: Document, pageUrl: String, chapterUrls: Set<String>): String? {
+        return findPageLink(doc, pageUrl, chapterUrls, nextPageKeywords, true)?.second
+    }
+
     /** Returns the "previous page" link of a chapter list that has more than one page. */
     fun findPrevPageLink(doc: Document, pageUrl: String, chapterUrls: Set<String>): String? {
         return findPageLink(doc, pageUrl, chapterUrls, prevPageKeywords, false)?.second
@@ -306,7 +317,12 @@ object SmartPageAnalyzer {
      * The parent folder of [pageUrl] is the last guess.
      * [strongOnly] keeps only links that say "full list" in clear words.
      */
-    fun findTocLinks(doc: Document, pageUrl: String, strongOnly: Boolean = false): List<String> {
+    fun findTocLinks(
+        doc: Document,
+        pageUrl: String,
+        strongOnly: Boolean = false,
+        withParentFolder: Boolean = true
+    ): List<String> {
         val result = LinkedHashSet<String>()
         val links = usableLinks(doc.body()).filter { it.text().trim().length <= 24 }
         val patterns = if (strongOnly) tocLinkPatterns.take(1) else tocLinkPatterns
@@ -316,7 +332,7 @@ object SmartPageAnalyzer {
                 absoluteUrl(pageUrl, link.attr("href"))?.let { result.add(it) }
             }
         }
-        if (!strongOnly) {
+        if (!strongOnly && withParentFolder) {
             parentFolder(pageUrl)?.let { result.add(it) }
         }
         result.remove(stripFragment(pageUrl))

@@ -294,6 +294,12 @@ class SmartPageAnalyzerTest {
         )
         assertTrue(toc.reverse)
         assertEquals("下一页", toc.nextPageKeyword)
+        assertEquals(
+            "https://m.example.org/book/9/index_3.html",
+            SmartPageAnalyzer.findNextPageLink(
+                SmartPageAnalyzer.parse(html), url, toc.chapterUrls.toSet()
+            )
+        )
 
         val content = SmartPageAnalyzer.ContentResult("#nr", ContentMode.TEXT_NODES, 500, "下一页")
         val spec = SmartSourceRules.build(url, toc, content, useWebView = false)
@@ -317,6 +323,16 @@ class SmartPageAnalyzerTest {
         assertFalse(option.contains("&&"))
         assertFalse(option.contains("||"))
         assertFalse(option.contains("@"))
+        // A slash would move the folder of a list page address into the option.
+        assertFalse(option.contains("/"))
+        assertEquals(
+            "https://m.example.org/book/9/index_2.html",
+            java.net.URL(java.net.URL("https://m.example.org/book/9/$option"), "index_2.html").toString()
+        )
+        assertEquals(listOf(",{\"webView\":true}"), SmartSourceRules.OLD_WEB_VIEW_OPTIONS)
+        assertTrue(SmartSourceRules.usesWebView("href##\\z##,{\"webView\":true}"))
+        assertFalse(SmartSourceRules.usesCurrentWebView("href##\\z##,{\"webView\":true}"))
+        assertTrue(SmartSourceRules.usesCurrentWebView(spec.chapterUrl))
         assertEquals("https://www.example.com/book/87501/$option", spec.bookUrl)
         assertEquals("href##\\z##$option", spec.chapterUrl)
         assertEquals("text.下一页@href##\\z##$option", spec.nextContentUrl)
@@ -352,8 +368,15 @@ class SmartPageAnalyzerTest {
             "下一页",
             SmartPageAnalyzer.detectContent(page("/b/1/5_2.html"), "$base/5.html")!!.nextPageKeyword
         )
-        // This link goes to the next chapter, so the chapter has one page only.
+        // This link goes to a page that is not a part and not a chapter of the list.
         assertNull(SmartPageAnalyzer.detectContent(page("/b/1/6.html"), "$base/5.html")!!.nextPageKeyword)
+        // The next chapter of the list is safe. The rule engine stops there.
+        assertEquals(
+            "下一页",
+            SmartPageAnalyzer.detectContent(
+                page("/b/1/6.html"), "$base/5.html", setOf("$base/5.html", "$base/6.html")
+            )!!.nextPageKeyword
+        )
     }
 
     @Test
@@ -433,6 +456,15 @@ class SmartPageAnalyzerTest {
         )
         val chapter = SmartPageAnalyzer.parse(catalogChapterHtml())
         assertTrue(SmartPageAnalyzer.findTocLinks(chapter, catalogChapterUrl, strongOnly = true).isEmpty())
+        // The folder above the page is a guess, so the caller can leave it out.
+        assertEquals(
+            listOf("https://www.example.com/book/87501/"),
+            SmartPageAnalyzer.findTocLinks(chapter, catalogChapterUrl, withParentFolder = false)
+        )
+        assertEquals(
+            listOf("https://www.example.com/book/87501/", "https://www.example.com/txt/87501/"),
+            SmartPageAnalyzer.findTocLinks(chapter, catalogChapterUrl)
+        )
         assertTrue(SmartPageAnalyzer.hasNovelMeta(doc))
         assertFalse(SmartPageAnalyzer.hasNovelMeta(chapter))
     }

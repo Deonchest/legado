@@ -34,9 +34,11 @@ object SmartSourceRules {
      * browser" page of Cloudflare, so the web view waits until the real page is there.
      * The text must not have a dollar sign, a backslash, a double quote or two number signs,
      * because it goes through a regex replace and through the rule splitter.
+     * It must not have a slash, because the rule engine joins a relative link to the folder
+     * of the page address, and the option is a part of that address.
      */
-    private const val WAIT_JS = "/_cf_chl_opt/.test(document.documentElement.outerHTML)" +
-            "?null:document.documentElement.outerHTML"
+    private const val WAIT_JS = "document.documentElement.outerHTML.indexOf('_cf_chl_opt')==-1" +
+            "?document.documentElement.outerHTML:null"
 
     /** The mark of a URL or a rule that loads in the hidden web view. */
     private const val WEB_VIEW_MARK = "\"webView\":true"
@@ -44,6 +46,12 @@ object SmartSourceRules {
     /** URL option that tells the rule engine to load the page in the hidden web view. */
     const val WEB_VIEW_OPTION =
         ",{$WEB_VIEW_MARK,\"webViewDelayTime\":900,\"webJs\":\"$WAIT_JS\"}"
+
+    /** Options of earlier versions. Books and sources with them still exist. */
+    val OLD_WEB_VIEW_OPTIONS = listOf(",{$WEB_VIEW_MARK}")
+
+    /** True when [rule] loads in the hidden web view with the option of this version. */
+    fun usesCurrentWebView(rule: String?): Boolean = rule?.contains(WEB_VIEW_OPTION) == true
 
     /**
      * Rule tail that adds [WEB_VIEW_OPTION] to the end of every URL a rule returns.
