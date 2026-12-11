@@ -137,7 +137,7 @@ class SmartCheckWatch(private val clock: () -> Long = { System.currentTimeMillis
         private const val MIN_WIDTH = 120.0
         private const val MIN_HEIGHT = 40.0
         /** A little more than the width of the check box, so it fits a small phone. */
-        private const val MAX_WIDTH = 304.0
+        private const val MAX_WIDTH = 302.0
 
         /**
          * Gives one line about the page: check or not, load state, kind of address, a number

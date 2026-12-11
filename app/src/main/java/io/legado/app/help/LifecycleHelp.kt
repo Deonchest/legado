@@ -84,11 +84,13 @@ object LifecycleHelp : Application.ActivityLifecycleCallbacks {
      */
     @MainThread
     fun getActivityBelow(activity: Activity): Activity? {
-        return activities.toList().mapNotNull { it.get() }.lastOrNull { other ->
-            other !== activity && !other.isFinishing && !other.isDestroyed &&
-                    (other as? LifecycleOwner)?.lifecycle?.currentState
-                        ?.isAtLeast(Lifecycle.State.STARTED) != false
+        val others = activities.toList().mapNotNull { it.get() }.filter { other ->
+            other !== activity && !other.isFinishing && !other.isDestroyed
         }
+        return others.lastOrNull { other ->
+            (other as? LifecycleOwner)?.lifecycle?.currentState
+                ?.isAtLeast(Lifecycle.State.STARTED) != false
+        } ?: others.lastOrNull() // The app is not in view. All its screens are stopped.
     }
 
     @Synchronized

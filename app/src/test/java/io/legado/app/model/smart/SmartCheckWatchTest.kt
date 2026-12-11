@@ -140,9 +140,9 @@ class SmartCheckWatchTest {
     @Test
     fun aWideBoxIsCutAtItsStart() {
         val left = watch.read(line(check = true, box = "20|200|700|65|0")).box
-        assertEquals(Box(20.0, 200.0, 304.0, 65.0), left)
+        assertEquals(Box(20.0, 200.0, 302.0, 65.0), left)
         val right = watch.read(line(check = true, box = "20|200|700|65|1")).box
-        assertEquals(Box(416.0, 200.0, 304.0, 65.0), right)
+        assertEquals(Box(418.0, 200.0, 302.0, 65.0), right)
     }
 
     @Test

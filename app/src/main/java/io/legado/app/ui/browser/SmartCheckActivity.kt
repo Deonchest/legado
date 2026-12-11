@@ -9,7 +9,6 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
-import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -64,8 +63,8 @@ class SmartCheckActivity : WebViewActivity() {
     /** The part of the web view that the card shows. Null when it shows the loading sign. */
     private var frame: SmartCheckWatch.Frame? = null
 
-    /** The time of the last answer of the page. */
-    private var lastAnswer = SystemClock.elapsedRealtime()
+    /** The number of looks at the page since its last answer. */
+    private var unanswered = 0
 
     /** Cutout mode of the window before the small window changed it. */
     private var cutoutMode: Int? = null
@@ -85,8 +84,8 @@ class SmartCheckActivity : WebViewActivity() {
             val webView = currentWebView
             webView.evaluateJavascript(SmartCheckWatch.PAGE_JS) { onPage(it) }
             webView.postDelayed(this, LOOK_TIME)
-            val quiet = SystemClock.elapsedRealtime() - lastAnswer
-            if (small && quiet >= SmartCheckWatch.FULL_AFTER) {
+            // Looks, not time. The time goes on while the phone sleeps.
+            if (small && ++unanswered > SmartCheckWatch.FULL_AFTER / LOOK_TIME) {
                 // The page does not answer. The user can load it again in the full browser.
                 showFull()
             }
@@ -229,7 +228,7 @@ class SmartCheckActivity : WebViewActivity() {
 
     private fun onPage(raw: String?) {
         if (done || isFinishing || isDestroyed) return
-        lastAnswer = SystemClock.elapsedRealtime()
+        unanswered = 0
         val state = watch.read(raw)
         if (state.check) isCloudflareChallenge = true
         if (state.done) {
