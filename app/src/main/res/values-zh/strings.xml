@@ -1759,6 +1759,7 @@
     <string name="web_search_engine">网页搜索引擎</string>
     <string name="web_search_default">默认用网页搜索</string>
     <string name="source_search">用书源搜索</string>
+    <string name="smart_check_full">显示完整网页</string>
     <string name="smart_add_to_shelf">在阅读中打开（加入书架）</string>
     <string name="smart_add_working">正在读取网页，识别目录和正文…</string>
     <string name="smart_add_no_page">请先打开一个小说网页。</string>

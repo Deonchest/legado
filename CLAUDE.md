@@ -19,15 +19,20 @@ Paths are below `app/src/main/java/io/legado/app/`.
 - `model/smart/SmartPageAnalyzer.kt`: reads a page (chapter list, chapter text, book details).
   No Android classes, so unit tests can run it.
 - `model/smart/SmartSourceRules.kt`: makes the rules of a book source.
-- `model/smart/SmartSiteCheck.kt`: shows the browser again when a site check (Cloudflare) blocks
+- `model/smart/SmartSiteCheck.kt`: shows the site check (Cloudflare) to the user when it blocks
   an automatic source.
+- `ui/browser/SmartCheckActivity.kt`: the small window of that site check. A see-through screen
+  with a card at the top right. It is a `WebViewActivity` and can become the full browser.
+- `model/smart/SmartCheckWatch.kt`: reads the state of the check page and says what the small
+  window does. No Android classes. It has the script that finds the check box in the page.
 - `model/smart/SmartLoadLog.kt`: the addresses that the browser page loaded. The import uses
   them to find the full chapter list of a page with a "show all chapters" button.
 - `model/smart/WebSearchEngines.kt`: the web search engines.
 - `ui/browser/WebViewActivity.kt`, `ui/browser/WebViewModel.kt`: the in-app browser and its
   `加入书架` button.
 - `ui/book/search/SearchActivity.kt`: web search is the default search (pref `webSearchDefault`).
-- Tests: `app/src/test/java/io/legado/app/model/smart/SmartPageAnalyzerTest.kt`.
+- Tests: `app/src/test/java/io/legado/app/model/smart/` (`SmartPageAnalyzerTest.kt`,
+  `SmartCheckWatchTest.kt`).
 
 ## How to build and test
 

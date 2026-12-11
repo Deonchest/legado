@@ -1872,6 +1872,7 @@
     <string name="web_search_engine">Web search engine</string>
     <string name="web_search_default">Search the web by default</string>
     <string name="source_search">Search with book sources</string>
+    <string name="smart_check_full">Show the full page</string>
     <string name="smart_add_to_shelf">Read in app (add to bookshelf)</string>
     <string name="smart_add_working">Reading the page and finding the chapters…</string>
     <string name="smart_add_no_page">Open a novel page first.</string>

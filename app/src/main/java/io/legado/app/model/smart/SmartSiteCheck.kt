@@ -1,5 +1,6 @@
 package io.legado.app.model.smart
 
+import io.legado.app.data.entities.BaseSource
 import io.legado.app.data.entities.BookSource
 import io.legado.app.help.JsExtensions
 import io.legado.app.help.LifecycleHelp
@@ -33,6 +34,20 @@ object SmartSiteCheck {
 
     /** What that browser gives back. The source loads its page again by itself. */
     const val DONE = "smart-site-check-done"
+
+    /** Mark in the intent of the browser that shows the check of this object. */
+    const val EXTRA = "smartSiteCheck"
+
+    /**
+     * True when a browser with [title] for [source] shows the check of this object.
+     * A script of the user or of an earlier build can open a browser with the same title.
+     * It wants the page as its result, so it gets the normal browser.
+     */
+    fun isCheckOf(source: BaseSource?, title: String): Boolean {
+        return title == TITLE && source is BookSource &&
+                SmartBookImporter.isSmartSource(source) &&
+                source.loginCheckJs == SmartSourceRules.LOGIN_CHECK
+    }
 
     /** The longest time that a request waits for the user. */
     private const val MAX_WAIT = 5 * 60 * 1000L

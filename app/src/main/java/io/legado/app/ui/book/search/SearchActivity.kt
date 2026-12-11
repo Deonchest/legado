@@ -43,6 +43,7 @@ import io.legado.app.ui.browser.WebViewActivity
 import io.legado.app.lib.dialogs.selector
 import io.legado.app.model.smart.WebSearchEngines
 import io.legado.app.utils.ColorUtils
+import io.legado.app.utils.StartActivityContract
 import io.legado.app.utils.applyNavigationBarMargin
 import io.legado.app.utils.applyNavigationBarPadding
 import io.legado.app.utils.applyTint
@@ -100,6 +101,16 @@ class SearchActivity : VMBaseActivity<ActivityBookSearchBinding, SearchViewModel
     private var showReadRecordMenuItem: MenuItem? = null
     private var isManualStopSearch = false
     private var scopeFromIntent = false
+
+    /** The browser of the web search comes back when the user wants the book sources. */
+    private val webSearchResult =
+        registerForActivityResult(StartActivityContract(WebViewActivity::class.java)) {
+            val key = it.data?.getStringExtra(WebViewActivity.SOURCE_SEARCH_KEY)?.trim()
+            if (!key.isNullOrEmpty()) {
+                searchView.setQuery(key, false)
+                searchSources(key)
+            }
+        }
 
     override fun onActivityCreated(savedInstanceState: Bundle?) {
         binding.llInputHelp.setBackgroundColor(backgroundColor)
@@ -179,10 +190,12 @@ class SearchActivity : VMBaseActivity<ActivityBookSearchBinding, SearchViewModel
     private fun startWebSearch() {
         val key = searchView.query?.toString().orEmpty()
         val url = WebSearchEngines.buildUrl(getPrefString(WebSearchEngines.PREF_KEY), key)
-        startActivity<WebViewActivity> {
+        webSearchResult.launch {
             putExtra("title", getString(R.string.web_search))
             putExtra("url", url)
             putExtra("smartSearch", true)
+            // The menu of the browser has the search with book sources for this key.
+            putExtra(WebViewActivity.SOURCE_SEARCH_KEY, key.trim())
         }
     }
 
@@ -375,6 +388,18 @@ class SearchActivity : VMBaseActivity<ActivityBookSearchBinding, SearchViewModel
         }
         binding.fbStartStop.applyNavigationBarMargin(true)
         binding.tvClearHistory.setOnClickListener { alertClearHistory() }
+        binding.tvWebSearch.setOnClickListener {
+            val key = searchView.query?.toString()?.trim().orEmpty()
+            if (key.isNotEmpty()) {
+                searchView.clearFocus()
+                viewModel.saveSearchKey(key)
+                startWebSearch()
+            }
+        }
+        binding.tvSourceSearch.setOnClickListener {
+            val key = searchView.query?.toString()?.trim().orEmpty()
+            if (key.isNotEmpty()) searchSources(key)
+        }
     }
 
     private fun initData() {
@@ -487,6 +512,8 @@ class SearchActivity : VMBaseActivity<ActivityBookSearchBinding, SearchViewModel
      * 更新搜索历史
      */
     private fun upHistory(key: String? = null) {
+        // A search that another screen started for one source has one way only.
+        binding.llSearchWay.gone(key.isNullOrBlank() || scopeFromIntent)
         booksFlowJob?.cancel()
         booksFlowJob = lifecycleScope.launch {
             if (key.isNullOrBlank()) {

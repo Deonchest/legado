@@ -81,21 +81,26 @@ import io.legado.app.help.IntentData
 import io.legado.app.model.smart.SmartBookImporter
 import io.legado.app.model.smart.SmartLoadLog
 
-class WebViewActivity : VMBaseActivity<ActivityWebViewBinding, WebViewModel>() {
+open class WebViewActivity : VMBaseActivity<ActivityWebViewBinding, WebViewModel>() {
     companion object {
         // 是否输出日志
         var sessionShowWebLog = false
+
+        /**
+         * The search screen gives its key to the browser of the web search with this name.
+         * The browser gives the key back when the user wants a search with book sources.
+         */
+        const val SOURCE_SEARCH_KEY = "sourceSearchKey"
     }
 
     private lateinit var pooledWebView: PooledWebView
-    private lateinit var currentWebView: WebView
+    protected lateinit var currentWebView: WebView
 
     override val binding by viewBinding(ActivityWebViewBinding::inflate)
     override val viewModel by viewModels<WebViewModel>()
     private var customWebViewCallback: WebChromeClient.CustomViewCallback? = null
     private var webPic: String? = null
-    private var isCloudflareChallenge = false
-    private var smartCheckDone = false
+    protected var isCloudflareChallenge = false
 
     /** True when this browser has the menu item that adds the book of the page. */
     private val canSmartAdd by lazy { intent.getStringExtra("verificationResultKey") == null }
@@ -235,6 +240,8 @@ class WebViewActivity : VMBaseActivity<ActivityWebViewBinding, WebViewModel>() {
             menu.findItem(R.id.menu_delete_source)?.isVisible = true
         }
         menu.findItem(R.id.menu_show_web_log)?.isChecked = sessionShowWebLog
+        menu.findItem(R.id.menu_source_search)?.isVisible =
+            !intent.getStringExtra(SOURCE_SEARCH_KEY).isNullOrBlank()
         // The verification browser of a book source has another job.
         menu.findItem(R.id.menu_smart_add)?.let {
             it.isVisible = intent.getStringExtra("verificationResultKey") == null
@@ -249,6 +256,12 @@ class WebViewActivity : VMBaseActivity<ActivityWebViewBinding, WebViewModel>() {
         when (item.itemId) {
             R.id.menu_web_refresh -> refresh()
             R.id.menu_smart_add -> smartAddToShelf()
+            R.id.menu_source_search -> {
+                // The search screen is below this browser. It does the search.
+                val key = intent.getStringExtra(SOURCE_SEARCH_KEY)
+                setResult(RESULT_OK, Intent().putExtra(SOURCE_SEARCH_KEY, key))
+                finish()
+            }
             R.id.menu_open_in_browser -> openUrl(viewModel.baseUrl)
             R.id.menu_copy_url -> sendToClip(viewModel.baseUrl)
             R.id.menu_ok -> {
@@ -481,37 +494,6 @@ class WebViewActivity : VMBaseActivity<ActivityWebViewBinding, WebViewModel>() {
         finished.await(5, SECONDS)
     }
 
-    /**
-     * Closes the browser of a site check when the page stays without a check for a short
-     * time. A site can send a page that goes to the check by script.
-     */
-    private fun closeAfterSmartCheck(tries: Int = 0) {
-        val webView = currentWebView
-        webView.postDelayed({
-            if (smartCheckDone || isFinishing || isDestroyed || webView !== currentWebView) {
-                return@postDelayed
-            }
-            if (webView.progress < 100 && tries < 10) {
-                // The page goes to another page. Look again when that one is there.
-                closeAfterSmartCheck(tries + 1)
-                return@postDelayed
-            }
-            webView.evaluateJavascript("!!window._cf_chl_opt") {
-                if (it == "true") {
-                    isCloudflareChallenge = true
-                } else if (!smartCheckDone && !isFinishing && !isDestroyed) {
-                    smartCheckDone = true
-                    webView.url?.let { pageUrl ->
-                        CookieStore.setCookie(pageUrl, CookieManager.getInstance().getCookie(pageUrl))
-                    }
-                    viewModel.saveVerificationResult(webView) {
-                        finish()
-                    }
-                }
-            }
-        }, 1000)
-    }
-
     private fun close() {
         if (!isCloudflareChallenge) {
             if (viewModel.sourceVerificationEnable) {
@@ -735,24 +717,14 @@ class WebViewActivity : VMBaseActivity<ActivityWebViewBinding, WebViewModel>() {
                     if (it == "true") {
                         isCloudflareChallenge = true
                     } else if (viewModel.isSmartVerification) {
-                        // An automatic source opens this browser when its page was blocked.
-                        // When a page shows with no check, there is nothing more for the user
-                        // to do, so the browser closes. The source then loads its page again.
-                        if (!smartCheckDone && url?.startsWith("http", true) == true) {
-                            closeAfterSmartCheck()
-                        }
+                        // The check of an automatic source. SmartCheckActivity looks at the
+                        // page by itself and closes when a page shows with no check.
                     } else if (isCloudflareChallenge && viewModel.sourceVerificationEnable) {
                         viewModel.saveVerificationResult(currentWebView) {
                             finish()
                         }
                     }
                 }
-            }
-            if (view != null && view.title == null && !smartCheckDone &&
-                url?.startsWith("http", true) == true && viewModel.isSmartVerification
-            ) {
-                // A page with no title does not come to the test above.
-                closeAfterSmartCheck()
             }
         }
 

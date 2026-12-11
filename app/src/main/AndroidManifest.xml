@@ -343,6 +343,12 @@
             android:name=".ui.browser.WebViewActivity"
             android:configChanges="locale|keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout"
             android:launchMode="standard" />
+        <!-- 智能书源的网站验证小窗 -->
+        <activity
+            android:name=".ui.browser.SmartCheckActivity"
+            android:configChanges="locale|keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout"
+            android:launchMode="standard"
+            android:theme="@style/AppTheme.Transparent" />
         <!-- 书源登录 -->
         <activity
             android:name="io.legado.app.ui.login.SourceLoginActivity"

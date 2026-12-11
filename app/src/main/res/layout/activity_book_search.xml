@@ -66,6 +66,43 @@
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintTop_toBottomOf="@id/title_bar">
 
+        <!-- The two ways to search the key. The enter key uses the default way. -->
+        <LinearLayout
+            android:id="@+id/ll_search_way"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:paddingHorizontal="6dp"
+            android:paddingTop="8dp"
+            android:paddingBottom="4dp"
+            android:visibility="gone">
+
+            <io.legado.app.ui.widget.text.AccentStrokeTextView
+                android:id="@+id/tv_web_search"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="6dp"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:padding="8dp"
+                android:singleLine="true"
+                android:text="@string/web_search"
+                android:textSize="14sp" />
+
+            <io.legado.app.ui.widget.text.AccentStrokeTextView
+                android:id="@+id/tv_source_search"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="6dp"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:padding="8dp"
+                android:singleLine="true"
+                android:text="@string/source_search"
+                android:textSize="14sp" />
+
+        </LinearLayout>
+
         <TextView
             android:id="@+id/tv_book_show"
             android:layout_width="match_parent"

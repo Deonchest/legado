@@ -75,6 +75,21 @@ object LifecycleHelp : Application.ActivityLifecycleCallbacks {
         return resumedActivities.lastOrNull()?.get()
     }
 
+    /**
+     * The screen that was made before [activity] and is still there. A see-through screen
+     * shows it below itself.
+     */
+    @MainThread
+    fun getActivityBefore(activity: Activity): Activity? {
+        var before: Activity? = null
+        for (item in activities.toList()) {
+            val other = item.get() ?: continue
+            if (other === activity) break
+            if (!other.isFinishing && !other.isDestroyed) before = other
+        }
+        return before
+    }
+
     @Synchronized
     override fun onActivityPaused(activity: Activity) {
         LogUtils.d(TAG, "${activity::class.simpleName} onPause")

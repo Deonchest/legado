@@ -25,12 +25,10 @@ import io.legado.app.utils.toastOnUi
 import org.apache.commons.text.StringEscapeUtils
 import java.util.Date
 import io.legado.app.data.entities.BaseSource
-import io.legado.app.data.entities.BookSource
 import io.legado.app.help.webView.WebJsExtensions.Companion.JS_INJECTION2
 import io.legado.app.help.coroutine.Coroutine
 import io.legado.app.model.smart.SmartBookImporter
 import io.legado.app.model.smart.SmartSiteCheck
-import io.legado.app.model.smart.SmartSourceRules
 
 class WebViewModel(application: Application) : BaseViewModel(application) {
     var source: BaseSource? = null
@@ -41,15 +39,13 @@ class WebViewModel(application: Application) : BaseViewModel(application) {
     val headerMap: HashMap<String, String> = hashMapOf()
     var sourceVerificationEnable: Boolean = false
 
-    /** True when this browser shows the site check of an automatic source. */
+    /**
+     * True when this browser shows the site check of an automatic source. The mark comes
+     * from [SourceVerificationHelp.startBrowser], which knows the source of the request.
+     */
     val isSmartVerification: Boolean
         get() = sourceVerificationEnable &&
-                intent?.getStringExtra("title") == SmartSiteCheck.TITLE &&
-                (source as? BookSource)?.let {
-                    // A script of the user or of an earlier build wants the page as its result.
-                    SmartBookImporter.isSmartSource(it) &&
-                            it.loginCheckJs == SmartSourceRules.LOGIN_CHECK
-                } == true
+                intent?.getBooleanExtra(SmartSiteCheck.EXTRA, false) == true
     var refetchAfterSuccess: Boolean = true
     var verificationResultKey: String? = null
     var sourceName: String = ""
