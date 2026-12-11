@@ -4,6 +4,8 @@ import android.app.Activity
 import android.app.Application
 import android.os.Bundle
 import androidx.annotation.MainThread
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import io.legado.app.base.BaseService
 import io.legado.app.utils.LogUtils
 import java.lang.ref.WeakReference
@@ -76,18 +78,17 @@ object LifecycleHelp : Application.ActivityLifecycleCallbacks {
     }
 
     /**
-     * The screen that was made before [activity] and is still there. A see-through screen
-     * shows it below itself.
+     * The screen that shows below [activity], when [activity] is see-through. Android stops
+     * a screen that is covered, and it does not stop the one below a see-through screen.
+     * Android can make that screen again, so it can be newer than [activity].
      */
     @MainThread
-    fun getActivityBefore(activity: Activity): Activity? {
-        var before: Activity? = null
-        for (item in activities.toList()) {
-            val other = item.get() ?: continue
-            if (other === activity) break
-            if (!other.isFinishing && !other.isDestroyed) before = other
+    fun getActivityBelow(activity: Activity): Activity? {
+        return activities.toList().mapNotNull { it.get() }.lastOrNull { other ->
+            other !== activity && !other.isFinishing && !other.isDestroyed &&
+                    (other as? LifecycleOwner)?.lifecycle?.currentState
+                        ?.isAtLeast(Lifecycle.State.STARTED) != false
         }
-        return before
     }
 
     @Synchronized

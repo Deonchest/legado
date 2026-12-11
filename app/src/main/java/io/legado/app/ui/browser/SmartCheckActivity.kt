@@ -9,6 +9,7 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -63,6 +64,9 @@ class SmartCheckActivity : WebViewActivity() {
     /** The part of the web view that the card shows. Null when it shows the loading sign. */
     private var frame: SmartCheckWatch.Frame? = null
 
+    /** The time of the last answer of the page. */
+    private var lastAnswer = SystemClock.elapsedRealtime()
+
     /** Cutout mode of the window before the small window changed it. */
     private var cutoutMode: Int? = null
 
@@ -81,6 +85,11 @@ class SmartCheckActivity : WebViewActivity() {
             val webView = currentWebView
             webView.evaluateJavascript(SmartCheckWatch.PAGE_JS) { onPage(it) }
             webView.postDelayed(this, LOOK_TIME)
+            val quiet = SystemClock.elapsedRealtime() - lastAnswer
+            if (small && quiet >= SmartCheckWatch.FULL_AFTER) {
+                // The page does not answer. The user can load it again in the full browser.
+                showFull()
+            }
         }
     }
 
@@ -197,7 +206,7 @@ class SmartCheckActivity : WebViewActivity() {
         binding.llView.updateLayoutParams<FrameLayout.LayoutParams> {
             width = ViewGroup.LayoutParams.MATCH_PARENT
             height = ViewGroup.LayoutParams.MATCH_PARENT
-            gravity = FrameLayout.LayoutParams.UNSPECIFIED_GRAVITY
+            gravity = Gravity.NO_GRAVITY
             topMargin = 0
             rightMargin = 0
         }
@@ -220,6 +229,7 @@ class SmartCheckActivity : WebViewActivity() {
 
     private fun onPage(raw: String?) {
         if (done || isFinishing || isDestroyed) return
+        lastAnswer = SystemClock.elapsedRealtime()
         val state = watch.read(raw)
         if (state.check) isCloudflareChallenge = true
         if (state.done) {
@@ -290,7 +300,7 @@ class SmartCheckActivity : WebViewActivity() {
                 window.isStatusBarContrastEnforced = false
                 window.isNavigationBarContrastEnforced = false
             }
-            val below = LifecycleHelp.getActivityBefore(this)?.window ?: return
+            val below = LifecycleHelp.getActivityBelow(this)?.window ?: return
             val insets = ViewCompat.getRootWindowInsets(below.decorView) ?: return
             val bars = WindowCompat.getInsetsController(window, window.decorView)
             bars.systemBarsBehavior =
@@ -315,14 +325,10 @@ class SmartCheckActivity : WebViewActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         if (!small) return
-        // The screen turned. The web view gets the new size of the screen.
-        binding.root.post {
-            if (small && !isFinishing && !isDestroyed) {
-                frame = null
-                upStage()
-                placeCard()
-            }
-        }
+        // The screen turned. The card shows the loading sign until the next look at the
+        // page. That look gives the web view the new size of the screen.
+        frame = null
+        placeCard()
     }
 
     /** Android 8.0 does not let a see-through screen ask for a turn of the screen. */

@@ -102,9 +102,13 @@ class SearchActivity : VMBaseActivity<ActivityBookSearchBinding, SearchViewModel
     private var isManualStopSearch = false
     private var scopeFromIntent = false
 
+    /** True from the start of the browser of the web search to its end. */
+    private var webSearchOpen = false
+
     /** The browser of the web search comes back when the user wants the book sources. */
     private val webSearchResult =
         registerForActivityResult(StartActivityContract(WebViewActivity::class.java)) {
+            webSearchOpen = false
             val key = it.data?.getStringExtra(WebViewActivity.SOURCE_SEARCH_KEY)?.trim()
             if (!key.isNullOrEmpty()) {
                 searchView.setQuery(key, false)
@@ -188,6 +192,9 @@ class SearchActivity : VMBaseActivity<ActivityBookSearchBinding, SearchViewModel
      * adds it to the bookshelf with the button at the bottom of the browser.
      */
     private fun startWebSearch() {
+        // Two fast taps must not open two browsers.
+        if (webSearchOpen) return
+        webSearchOpen = true
         val key = searchView.query?.toString().orEmpty()
         val url = WebSearchEngines.buildUrl(getPrefString(WebSearchEngines.PREF_KEY), key)
         webSearchResult.launch {
