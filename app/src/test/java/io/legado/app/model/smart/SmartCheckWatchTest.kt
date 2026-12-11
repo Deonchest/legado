@@ -174,6 +174,20 @@ class SmartCheckWatchTest {
     }
 
     @Test
+    fun aPageThatClosesSoonDoesNotOpenTheFullBrowser() {
+        watch.read(line(check = true))
+        now += SmartCheckWatch.FULL_AFTER - 500
+        // The check ended a short time before the limit. The page still loads pictures.
+        assertFalse(watch.read(line(check = false, ready = "interactive")).needFull)
+        now += 1000
+        val waiting = watch.read(line(check = false, ready = "interactive"))
+        assertFalse(waiting.done)
+        assertFalse(waiting.needFull)
+        now += SmartCheckWatch.OPEN_WAIT
+        assertTrue(watch.read(line(check = false, ready = "interactive")).done)
+    }
+
+    @Test
     fun aDonePageDoesNotOpenTheFullBrowser() {
         watch.read(line(check = true))
         now += SmartCheckWatch.FULL_AFTER - 500

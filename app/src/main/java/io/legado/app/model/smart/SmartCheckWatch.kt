@@ -77,7 +77,10 @@ class SmartCheckWatch(private val clock: () -> Long = { System.currentTimeMillis
         }
         val since = waitSince
         if (since == null || box != null) waitSince = now
-        val needFull = !done && box == null && since != null && now - since >= FULL_AFTER
+        // A page with no check closes the window soon. The full browser must not open
+        // for that short time.
+        val needFull = !done && box == null && cleanSince == null &&
+                since != null && now - since >= FULL_AFTER
         return State(page?.check == true, done, needFull, box, page?.pageWidth ?: 0.0)
     }
 

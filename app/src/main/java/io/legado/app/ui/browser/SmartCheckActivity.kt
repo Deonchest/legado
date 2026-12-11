@@ -1,9 +1,11 @@
 package io.legado.app.ui.browser
 
+import android.annotation.SuppressLint
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Outline
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
@@ -56,6 +58,7 @@ class SmartCheckActivity : WebViewActivity() {
     private var small = true
     private var done = false
     private var topInset = 0
+    private var rightInset = 0
 
     /** The part of the web view that the card shows. Null when it shows the loading sign. */
     private var frame: SmartCheckWatch.Frame? = null
@@ -100,9 +103,11 @@ class SmartCheckActivity : WebViewActivity() {
             } else {
                 windowInsets.getInsets(bars or WindowInsetsCompat.Type.ime()).bottom
             }
-            // The card must not be below the status bar or the camera of the phone.
-            topInset = windowInsets
-                .getInsets(bars or WindowInsetsCompat.Type.displayCutout()).top
+            // The card must not be below a system bar or the camera of the phone.
+            val edges = windowInsets
+                .getInsets(bars or WindowInsetsCompat.Type.displayCutout())
+            topInset = edges.top
+            rightInset = edges.right
             if (small) placeCard()
             windowInsets
         }
@@ -138,17 +143,22 @@ class SmartCheckActivity : WebViewActivity() {
      * Gives the web view the size of the screen. The card is smaller than the web view and
      * shows a part of it.
      */
+    @SuppressLint("RtlHardcoded")
     private fun upStage() {
         val metrics = resources.displayMetrics
         val width = binding.root.width.takeIf { it > 0 } ?: metrics.widthPixels
         val height = binding.root.height.takeIf { it > 0 } ?: metrics.heightPixels
         val params = currentWebView.layoutParams
         if (params == null || params.width != width || params.height != height) {
-            currentWebView.layoutParams = FrameLayout.LayoutParams(width, height)
+            // The left side is fixed, also in a language that goes from right to left. The
+            // places in the page count from the left.
+            currentWebView.layoutParams =
+                FrameLayout.LayoutParams(width, height, Gravity.TOP or Gravity.LEFT)
         }
     }
 
     /** Puts the card at the top right, with the size of the loading sign or of [frame]. */
+    @SuppressLint("RtlHardcoded")
     private fun placeCard() {
         val part = frame
         val cardWidth = part?.width ?: loadingSize
@@ -156,14 +166,14 @@ class SmartCheckActivity : WebViewActivity() {
         binding.llView.updateLayoutParams<FrameLayout.LayoutParams> {
             width = cardWidth
             height = cardHeight
-            gravity = Gravity.TOP or Gravity.END
+            gravity = Gravity.TOP or Gravity.RIGHT
             topMargin = topInset + cardMargin
-            marginEnd = cardMargin
+            rightMargin = rightInset + cardMargin
         }
         binding.ivSmartCheckFull.updateLayoutParams<FrameLayout.LayoutParams> {
-            gravity = Gravity.TOP or Gravity.END
+            gravity = Gravity.TOP or Gravity.RIGHT
             topMargin = topInset + cardMargin + cardHeight + cardMargin
-            marginEnd = cardMargin
+            rightMargin = rightInset + cardMargin
         }
         binding.webViewContainer.scrollTo(part?.left ?: 0, part?.top ?: 0)
         binding.smartCheckCover.isVisible = part == null
@@ -177,6 +187,8 @@ class SmartCheckActivity : WebViewActivity() {
         stopCheck.isEnabled = false
         binding.smartCheckCover.gone()
         binding.ivSmartCheckFull.gone()
+        // The window too, for the places that the page does not cover.
+        window.setBackgroundDrawable(ColorDrawable(backgroundColor))
         binding.root.setBackgroundColor(backgroundColor)
         binding.llView.background = null
         binding.llView.clipToOutline = false
@@ -187,7 +199,7 @@ class SmartCheckActivity : WebViewActivity() {
             height = ViewGroup.LayoutParams.MATCH_PARENT
             gravity = FrameLayout.LayoutParams.UNSPECIFIED_GRAVITY
             topMargin = 0
-            marginEnd = 0
+            rightMargin = 0
         }
         binding.webViewContainer.scrollTo(0, 0)
         currentWebView.layoutParams = FrameLayout.LayoutParams(
@@ -233,7 +245,7 @@ class SmartCheckActivity : WebViewActivity() {
                 state.pageWidth,
                 webView.width,
                 webView.height,
-                maxWidth = binding.root.width - 2 * cardMargin,
+                maxWidth = binding.root.width - rightInset - 2 * cardMargin,
                 maxHeight = binding.root.height / 2
             )
             if (part == null) {
