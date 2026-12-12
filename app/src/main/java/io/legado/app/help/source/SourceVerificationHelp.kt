@@ -1,10 +1,13 @@
 package io.legado.app.help.source
 
+import android.content.Intent
 import io.legado.app.constant.AppLog
 import io.legado.app.data.entities.BaseSource
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.model.analyzeRule.AnalyzeUrl
+import io.legado.app.model.smart.SmartSiteCheck
 import io.legado.app.ui.association.VerificationCodeActivity
+import io.legado.app.ui.browser.SmartCheckActivity
 import io.legado.app.ui.browser.WebViewActivity
 import io.legado.app.utils.isMainThread
 import io.legado.app.utils.startActivity
@@ -359,7 +362,11 @@ object SourceVerificationHelp {
         require(saveResult != true || verificationResultKey != null) {
             "verificationResultKey is required when saveResult is enabled"
         }
-        appCtx.startActivity<WebViewActivity> {
+        // The site check of an automatic source shows in a small window, not in a full
+        // screen. Most of the time the user has nothing to do in it.
+        val smartCheck = saveResult == true && html == null &&
+                SmartSiteCheck.isCheckOf(source, title)
+        val config: Intent.() -> Unit = {
             putExtra("title", title)
             putExtra("url", url)
             putExtra("sourceOrigin", source.getKey())
@@ -369,6 +376,12 @@ object SourceVerificationHelp {
             putExtra("refetchAfterSuccess", refetchAfterSuccess)
             putExtra("html", html)
             putExtra("verificationResultKey", verificationResultKey)
+            putExtra(SmartSiteCheck.EXTRA, smartCheck)
+        }
+        if (smartCheck) {
+            appCtx.startActivity<SmartCheckActivity>(config)
+        } else {
+            appCtx.startActivity<WebViewActivity>(config)
         }
     }
 

@@ -23,6 +23,7 @@ import io.legado.app.help.http.okHttpClient
 import io.legado.app.help.http.text
 import io.legado.app.model.analyzeRule.AnalyzeUrl
 import io.legado.app.model.webBook.WebBook
+import io.legado.app.model.smart.SmartBookImporter
 import io.legado.app.utils.FileUtils
 import io.legado.app.utils.GSON
 import io.legado.app.utils.NetworkUtils
@@ -99,7 +100,25 @@ class BookshelfViewModel(application: Application) : BaseViewModel(application) 
                         }
                     }
                 }
-                val bookSource = source ?: continue
+                val matchedSource = source
+                if (matchedSource == null || SmartBookImporter.isSmartSource(matchedSource)) {
+                    // No hand-written source knows this site, so read the page itself.
+                    val imported = try {
+                        SmartBookImporter.importFromPage(bookUrl, null, groupId)
+                    } catch (e: Throwable) {
+                        // A web view timeout is a cancel error of its own. Only stop when
+                        // the user cancelled the whole job.
+                        currentCoroutineContext().ensureActive()
+                        AppLog.put("添加网址失败 $bookUrl\n${e.localizedMessage}", e)
+                        null
+                    }
+                    if (imported != null) {
+                        successCount++
+                        addBookProgressLiveData.postValue(successCount)
+                    }
+                    continue
+                }
+                val bookSource: BookSource = matchedSource
                 val book = Book(
                     bookUrl = bookUrl,
                     origin = bookSource.bookSourceUrl,

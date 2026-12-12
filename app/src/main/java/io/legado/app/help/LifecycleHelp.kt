@@ -4,6 +4,8 @@ import android.app.Activity
 import android.app.Application
 import android.os.Bundle
 import androidx.annotation.MainThread
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import io.legado.app.base.BaseService
 import io.legado.app.utils.LogUtils
 import java.lang.ref.WeakReference
@@ -73,6 +75,22 @@ object LifecycleHelp : Application.ActivityLifecycleCallbacks {
             resumedActivity == null || resumedActivity.isFinishing || resumedActivity.isDestroyed
         }
         return resumedActivities.lastOrNull()?.get()
+    }
+
+    /**
+     * The screen that shows below [activity], when [activity] is see-through. Android stops
+     * a screen that is covered, and it does not stop the one below a see-through screen.
+     * Android can make that screen again, so it can be newer than [activity].
+     */
+    @MainThread
+    fun getActivityBelow(activity: Activity): Activity? {
+        val others = activities.toList().mapNotNull { it.get() }.filter { other ->
+            other !== activity && !other.isFinishing && !other.isDestroyed
+        }
+        return others.lastOrNull { other ->
+            (other as? LifecycleOwner)?.lifecycle?.currentState
+                ?.isAtLeast(Lifecycle.State.STARTED) != false
+        } ?: others.lastOrNull() // The app is not in view. All its screens are stopped.
     }
 
     @Synchronized

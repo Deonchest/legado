@@ -162,6 +162,19 @@ interface BookSourceDao {
     fun getByGroup(group: String): List<BookSource>
 
     @Query(
+        """update book_sources set header = :header
+        where bookSourceUrl = :url and (header is null or trim(header) = '')"""
+    )
+    fun fillHeader(url: String, header: String)
+
+    @Query(
+        """update book_sources set loginCheckJs = :js
+        where bookSourceUrl = :url
+        and (loginCheckJs is null or trim(loginCheckJs) = '' or loginCheckJs in (:old))"""
+    )
+    fun fillLoginCheckJs(url: String, js: String, old: List<String>)
+
+    @Query(
         """select * from book_sources 
         where enabled = 1 
         and (bookSourceGroup = :group

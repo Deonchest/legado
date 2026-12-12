@@ -32,6 +32,7 @@ import io.legado.app.model.Debug
 import io.legado.app.model.VideoPlay
 import io.legado.app.model.analyzeRule.AnalyzeUrl
 import io.legado.app.model.analyzeRule.QueryTTF
+import io.legado.app.model.smart.SmartSiteCheck
 import io.legado.app.ui.association.OnLineImportActivity
 import io.legado.app.ui.association.OpenUrlConfirmActivity
 import io.legado.app.ui.widget.dialog.BottomWebViewDialog
@@ -434,6 +435,14 @@ interface JsExtensions : JsEncodeUtils {
                 coroutineContext = context
             ).getStrResponse(useWebView = false)
         }
+    }
+
+    /**
+     * 智能识别书源的网站验证：网页被网站验证拦截时，打开内置浏览器让用户完成验证，然后重新加载网页
+     */
+    fun smartSiteCheck(result: StrResponse): StrResponse {
+        rhinoContext.ensureActive()
+        return SmartSiteCheck.run(this, result, context) { canOpenSourceUi() }
     }
 
     /**

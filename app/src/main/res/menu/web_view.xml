@@ -15,6 +15,17 @@
         app:showAsAction="always" />
 
     <item
+        android:id="@+id/menu_smart_add"
+        android:title="@string/smart_add_to_shelf"
+        app:showAsAction="never" />
+
+    <item
+        android:id="@+id/menu_source_search"
+        android:title="@string/source_search"
+        android:visible="false"
+        app:showAsAction="never" />
+
+    <item
         android:id="@+id/menu_open_in_browser"
         android:title="@string/open_in_browser"
         app:showAsAction="never" />
